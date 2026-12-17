@@ -1,0 +1,269 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestParseOptionsDefaults(t *testing.T) {
+	opts, err := parseOptions(nil)
+	if err != nil {
+		t.Fatalf("parseOptions: %v", err)
+	}
+	if !opts.desktop {
+		t.Error("режим по умолчанию обязан быть десктопным")
+	}
+	if opts.serverMode {
+		t.Error("серверный режим не должен включаться по умолчанию")
+	}
+	if opts.port != DefaultPort || DefaultPort != 8787 {
+		t.Errorf("порт по умолчанию = %d, хочу 8787", opts.port)
+	}
+}
+
+func TestParseOptionsExplicitDesktop(t *testing.T) {
+	opts, err := parseOptions([]string{"--desktop"})
+	if err != nil {
+		t.Fatalf("parseOptions: %v", err)
+	}
+	if !opts.desktop || opts.serverMode {
+		t.Errorf("режимы: desktop=%v server=%v", opts.desktop, opts.serverMode)
+	}
+}
+
+func TestParseOptionsMutuallyExclusive(t *testing.T) {
+	if _, err := parseOptions([]string{"--desktop", "--server"}); err == nil {
+		t.Fatal("--desktop и --server обязаны быть взаимоисключающими")
+	}
+}
+
+func TestParseOptionsHelp(t *testing.T) {
+	_, err := parseOptions([]string{"--help"})
+	if !errors.Is(err, flag.ErrHelp) {
+		t.Errorf("--help обязан возвращать flag.ErrHelp, получено: %v", err)
+	}
+}
+
+func TestParseOptionsUnknownFlag(t *testing.T) {
+	if _, err := parseOptions([]string{"--bogus"}); err == nil {
+		t.Fatal("неизвестный флаг обязан отклоняться")
+	}
+}
+
+func TestParseOptionsServerRequiresAuth(t *testing.T) {
+	if _, err := parseOptions([]string{"--server"}); err == nil {
+		t.Error("серверный режим без --auth-user обязан отклоняться (Basic Auth обязательна)")
+	}
+	if _, err := parseOptions([]string{"--server", "--auth-user", "admin"}); err == nil {
+		t.Error("серверный режим без --auth-pass обязан отклоняться")
+	}
+	if _, err := parseOptions([]string{"--server", "--auth-user", "admin", "--auth-pass", "secret"}); err != nil {
+		t.Errorf("полный набор флагов серверного режима: %v", err)
+	}
+}
+
+func TestParseOptionsPortValidation(t *testing.T) {
+	base := []string{"--server", "--auth-user", "u", "--auth-pass", "p"}
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"порт 8080 запрещён (локальный LLM)", append([]string{"--port", "8080"}, base...)},
+		{"нулевой порт", append([]string{"--port", "0"}, base...)},
+		{"порт за диапазоном", append([]string{"--port", "70000"}, base...)},
+		{"нечисловой порт", append([]string{"--port", "abc"}, base...)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parseOptions(tc.args); err == nil {
+				t.Errorf("ожидалась ошибка: %v", tc.args)
+			}
+		})
+	}
+
+	opts, err := parseOptions(append([]string{"--port", "9000"}, base...))
+	if err != nil {
+		t.Fatalf("parseOptions: %v", err)
+	}
+	if opts.port != 9000 {
+		t.Errorf("порт = %d, хочу 9000", opts.port)
+	}
+}
+
+func TestBasicAuth(t *testing.T) {
+	reached := false
+	handler := basicAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	}), "admin", "secret")
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+
+	// Без учёта — 401 и заголовок WWW-Authenticate.
+	resp, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("статус без учёта = %d, хочу 401", resp.StatusCode)
+	}
+	if resp.Header.Get("WWW-Authenticate") == "" {
+		t.Error("отсутствует заголовок WWW-Authenticate")
+	}
+	if reached {
+		t.Error("внутренний обработчик не должен вызываться без учёта")
+	}
+
+	// Неверный пароль — 401.
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.SetBasicAuth("admin", "wrong")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("статус с неверным паролем = %d, хочу 401", resp.StatusCode)
+	}
+
+	// Верные учётные данные — 200.
+	req, err = http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.SetBasicAuth("admin", "secret")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("статус с верными учётными данными = %d, хочу 200", resp.StatusCode)
+	}
+	if !reached {
+		t.Error("внутренний обработчик не вызван при верном учёте")
+	}
+}
+
+func TestUIMuxServesEmbeddedIndex(t *testing.T) {
+	beats := &heartbeatTracker{}
+	// Тесты выполняются в каталоге cmd/siteforge: ../.. — корень репозитория.
+	repoRoot := filepath.Join("..", "..")
+	if _, err := os.Stat(filepath.Join(repoRoot, "web", "index.html")); err != nil {
+		t.Skipf("web/index.html недоступен из тестового каталога: %v", err)
+	}
+	mux, err := newUIMux(os.DirFS(repoRoot), beats)
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatalf("GET /: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("статус GET / = %d, хочу 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("чтение тела: %v", err)
+	}
+	if !strings.Contains(string(body), "SiteForge Go") {
+		t.Error("во встроенном index.html нет заголовка SiteForge Go")
+	}
+}
+
+func TestHeartbeatEndpoint(t *testing.T) {
+	beats := &heartbeatTracker{}
+	mux, err := newUIMux(os.DirFS(filepath.Join("..", "..")), beats)
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/heartbeat")
+	if err != nil {
+		t.Fatalf("GET /heartbeat: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("статус /heartbeat = %d, хочу 204", resp.StatusCode)
+	}
+	if silent := beats.SilentFor(); silent > time.Second {
+		t.Errorf("молчание после Beat() = %v, хочу < 1s", silent)
+	}
+}
+
+func TestHeartbeatExpired(t *testing.T) {
+	cases := []struct {
+		silent, timeout time.Duration
+		want            bool
+	}{
+		{1 * time.Second, 15 * time.Second, false},
+		{14 * time.Second, 15 * time.Second, false},
+		{15 * time.Second, 15 * time.Second, false}, // строго больше допуска
+		{16 * time.Second, 15 * time.Second, true},
+	}
+	for _, tc := range cases {
+		if got := heartbeatExpired(tc.silent, tc.timeout); got != tc.want {
+			t.Errorf("heartbeatExpired(%v, %v) = %v, хочу %v", tc.silent, tc.timeout, got, tc.want)
+		}
+	}
+}
+
+func TestHeartbeatTrackerBeat(t *testing.T) {
+	beats := &heartbeatTracker{}
+	if silent := beats.SilentFor(); silent < 0 {
+		t.Errorf("молчание до первого Beat() = %v, хочу >= 0", silent)
+	}
+	beats.Beat()
+	if silent := beats.SilentFor(); silent > time.Second {
+		t.Errorf("молчание сразу после Beat() = %v, хочу < 1s", silent)
+	}
+}
+
+func TestStartServerAndShutdown(t *testing.T) {
+	beats := &heartbeatTracker{}
+	mux, err := newUIMux(os.DirFS(filepath.Join("..", "..")), beats)
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	srv, ln, err := startServer("127.0.0.1:0", mux)
+	if err != nil {
+		t.Fatalf("startServer: %v", err)
+	}
+
+	resp, err := http.Get("http://" + ln.Addr().String() + "/heartbeat")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Errorf("статус = %d, хочу 204", resp.StatusCode)
+	}
+
+	if err := srv.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	// После закрытия порт освобождается.
+	if _, _, err := startServer(ln.Addr().String(), mux); err != nil {
+		t.Errorf("порт не освобождён после Close: %v", err)
+	}
+}
