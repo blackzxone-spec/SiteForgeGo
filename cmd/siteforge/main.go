@@ -23,6 +23,7 @@ import (
 	"siteforge"
 	"siteforge/internal/config"
 	"siteforge/internal/launcher"
+	"siteforge/internal/server"
 )
 
 const (
@@ -194,9 +195,11 @@ func runServer(opts *options, web embed.FS) error {
 	}
 }
 
-// runDesktop — десктопный режим: UI-сервер на cfg.ui_addr со встроенным
-// фронтендом, затем окно в системном браузере с изолированным профилем.
-// Сервер Preview (8788) и сессионный токен добавляются на Шаге 05.
+// runDesktop — десктопный режим: API-сервер на cfg.ui_addr (сессионный
+// токен, проверки Host/Origin, встроенный фронтенд), затем окно в
+// системном браузере с изолированным профилем.
+// Preview-сервер (8788) подключается при появлении рабочего проекта
+// (вехи 2–3): конструктор готов — server.NewPreviewServer.
 func runDesktop(opts *options, web embed.FS) error {
 	cfg, err := config.Load(opts.configPath)
 	if err != nil {
@@ -204,19 +207,22 @@ func runDesktop(opts *options, web embed.FS) error {
 	}
 
 	beats := &heartbeatTracker{}
-	mux, err := newUIMux(web, beats)
+	uiMux, err := newUIMux(web, beats)
 	if err != nil {
 		return err
 	}
-	uiSrv, _, err := startServer(cfg.UIAddr, mux)
+	apiSrv, err := server.NewAPIServer(cfg.UIAddr)
 	if err != nil {
-		return fmt.Errorf("desktop: UI-сервер на %s: %w", cfg.UIAddr, err)
+		return fmt.Errorf("desktop: API-сервер: %w", err)
+	}
+	if err := apiSrv.Start(uiMux); err != nil {
+		return fmt.Errorf("desktop: API-сервер на %s: %w", cfg.UIAddr, err)
 	}
 	defer func() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if shutdownErr := uiSrv.Shutdown(shutdownCtx); shutdownErr != nil {
-			fmt.Fprintf(os.Stderr, "siteforge: сбой остановки UI-сервера: %v\n", shutdownErr)
+		if shutdownErr := apiSrv.Shutdown(shutdownCtx); shutdownErr != nil {
+			fmt.Fprintf(os.Stderr, "siteforge: сбой остановки API-сервера: %v\n", shutdownErr)
 		}
 	}()
 
