@@ -39,3 +39,4 @@
 - [ ] **Шаг 28:** Безопасный SSH/SFTP-деплой `internal/deploy/ssh_deploy.go` (проверка `known_hosts`, релизы в `/releases/<ts>`, `nginx -t`, атомарный симлинк `current`, rollback, проверка DNS перед Certbot). | Commit: `-` | Tests: `-`
 - [ ] **Шаг 29:** Сборка и упаковка (`Makefile`, `PKGBUILD` для CachyOS/Arch, `.deb` для Ubuntu, `Dockerfile`, `README.md` для GitHub, проверка чистоты от `.har`/дампов). | Commit: `-` | Tests: `-`
 - [ ] **Шаг 30:** Финальный приёмочный прогон на `https://tochka-school.ru/` (3+ страницы -> локализация -> прохождение Deploy Gate -> проверка на 3 ширинах -> продакшн-сборка). | Commit: `-` | Tests: `-`
+- [ ] **Шаг 31:** Публикация на GitHub: чистый репозиторий `blackzxone-spec/siteforge-go`, тег и релиз v1.0.0 со статическими бинарниками. | Commit: `-` | Tests: `-`
