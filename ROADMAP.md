@@ -5,7 +5,7 @@
 ## Веха 1. Каркас, безопасность и одностраничный цикл (Шаги 1–12)
 - [x] **Шаг 01:** Инициализация репозитория, фиксация версий (`go-rod/rod` v0.116.2, `goquery` v1.14.0, `go-openai` v1.44.0, `x/crypto` v0.62.0) в `go.mod`, `.gitignore` (`*.har`), `Makefile`. | Commit: `b857487` | Tests: `go mod verify` + `go vet ./...` + `go test -v -race ./...` — PASS (1 пакет, TestPinnedDependencies)
 - [x] **Шаг 02:** Модуль конфигурации `internal/config` (слоты провайдеров без хардкода моделей, автодетект `/v1/models`, валидация запрета порта 8080). | Commit: `86d2920` | Tests: `go test -v -race ./...` — PASS (18 тестов: 17 config + 1 pinned deps)
-- [ ] **Шаг 03:** Схемы данных (`project.json`, `urlmap.json`, `assets.json`, `facts.json`, `patch.json`) и атомарное хранилище `internal/storage` со стеком `Undo/Redo`. | Commit: `-` | Tests: `-`
+- [x] **Шаг 03:** Схемы данных (`project.json`, `urlmap.json`, `assets.json`, `facts.json`, `patch.json`) и атомарное хранилище `internal/storage` со стеком `Undo/Redo` и журналом `wal.jsonl`. | Commit: `775a878` | Tests: `go test -v -race ./...` — PASS (32 теста в 3 пакетах, из них 14 storage)
 - [ ] **Шаг 04:** Точка входа `cmd/siteforge/main.go` (`//go:embed web/*`, `--desktop` через `os.MkdirTemp` и `cmd.Wait()` + heartbeat, `--server`). | Commit: `-` | Tests: `-`
 - [ ] **Шаг 05:** Двухпортовый HTTP-сервер (`8787` API/UI с токеном и проверкой `Host`/`Origin` + `8788` Preview) и SSRF-безопасный `http.Transport` (IPv4/IPv6 + DNS rebinding). | Commit: `-` | Tests: `-`
 - [ ] **Шаг 06:** Локальные тестовые стенды-фикстуры в `testdata/` (статический макет, SPA с CSSOM, Tilda-подобный макет с `data-original` и `srcset`, закрытый JSON API `api_hydrated`). | Commit: `-` | Tests: `-`
