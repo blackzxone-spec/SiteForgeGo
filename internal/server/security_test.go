@@ -205,6 +205,11 @@ func newTestAPIServer(t *testing.T, app http.Handler) *APIServer {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() {
+		// См. комментарий в TestPreviewServesWorkingDir: idle-соединения клиента
+		// закрываются до Shutdown (Issue 22682: grace StateNew до 5с > дедлайна).
+		if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr.CloseIdleConnections()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if err := api.Shutdown(ctx); err != nil {
@@ -434,6 +439,13 @@ func TestPreviewServesWorkingDir(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() {
+		// Транспорт http.Get оставляет в пуле idle-соединения (включая заранее
+		// выбранное под следующий запрос); Shutdown stdlib до 5 секунд считает
+		// такие соединения StateNew активным (Issue 22682), что больше тестового
+		// дедлайна. Закрываем idle-соединения клиента перед остановкой сервера.
+		if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr.CloseIdleConnections()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if err := ps.Shutdown(ctx); err != nil {
