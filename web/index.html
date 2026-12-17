@@ -32,8 +32,8 @@
       <button type="button" data-width="390">390px</button>
     </fieldset>
 
-    <button type="button" id="undo-btn" disabled title="Отмена — подключение на Шаге 21">Undo</button>
-    <button type="button" id="redo-btn" disabled title="Повтор — подключение на Шаге 21">Redo</button>
+    <button type="button" id="undo-btn" disabled title="Откатить последнюю ревизию проекта — подключено на Шаге 21">Undo</button>
+    <button type="button" id="redo-btn" disabled title="Повторить отменённую ревизию — подключено на Шаге 21">Redo</button>
 
     <span class="toolbar-status">Локальная/облачная LLM: <span id="llm-status" class="badge">—</span></span>
     <span class="toolbar-status">Deploy Gate: <span id="deploy-gate" class="badge warn">не готов</span></span>
@@ -69,7 +69,7 @@
       <div class="tab-panel active" id="panel-inspector" role="tabpanel">
         <p class="inspector-note">
           Контекстный инспектор: наведение и выбор блоков работают через мост
-          превью (Шаг 20); окно Diff — Шаг 21.
+          превью (Шаг 20); правка блока — окно Diff «Было / Стало» (Шаг 21).
         </p>
         <div class="preview-status" id="preview-status" hidden>
           <div class="preview-status-row">
@@ -85,6 +85,9 @@
             <span class="block-label" id="select-block">—</span>
           </div>
         </div>
+        <!-- Шаг 21b: панель правки блока; содержимое строит web/js/inspector.js
+             через DOM API (textContent), ID-селекторы — внутри inspector.js. -->
+        <div id="inspector-edit" class="inspector-edit"></div>
       </div>
       <div class="tab-panel" id="panel-facts" role="tabpanel" hidden>
         Факты и ассеты — таблица верификации facts.json / assets.json появится на Шаге 22.
@@ -114,6 +117,7 @@
   </footer>
 
   <script src="/js/bridge.js"></script>
+  <script src="/js/inspector.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

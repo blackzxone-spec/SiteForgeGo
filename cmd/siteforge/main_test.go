@@ -492,3 +492,32 @@ func TestWebFSStep20BridgeAsset(t *testing.T) {
 		}
 	}
 }
+
+// TestWebFSStep21InspectorAsset — web/js/inspector.js (панель правки блока,
+// Шаг 21b) вшит //go:embed all:web и отдаётся маршрутизатором UI.
+func TestWebFSStep21InspectorAsset(t *testing.T) {
+	mux, err := newUIMux(siteforge.WebFS, &heartbeatTracker{})
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/js/inspector.js")
+	if err != nil {
+		t.Fatalf("GET /js/inspector.js: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("чтение тела: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("статус = %d, хочу 200", resp.StatusCode)
+	}
+	for _, want := range []string{"SFInspector", "onBlockSelected", "insp-diff-before", "insp-apply-btn"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("в inspector.js нет %q", want)
+		}
+	}
+}

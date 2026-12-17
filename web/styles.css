@@ -389,3 +389,165 @@ body {
   border-radius: 4px;
   padding: 0 4px;
 }
+
+/* --- Шаг 21b: панель правки блока (web/js/inspector.js) --------------------- */
+
+.inspector-edit {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.insp-block {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.insp-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.insp-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.insp-value {
+  color: var(--text);
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.insp-block-info {
+  display: grid;
+  gap: 6px;
+}
+
+.insp-block-info[hidden] {
+  display: none;
+}
+
+.insp-warnings {
+  margin: 0;
+  padding: 0 0 0 18px;
+  color: var(--warn);
+  display: grid;
+  gap: 4px;
+}
+
+.insp-warnings[hidden] {
+  display: none;
+}
+
+.insp-prompt {
+  width: 100%;
+  resize: vertical;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  font: inherit;
+}
+
+.insp-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.insp-btn {
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.insp-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.insp-btn-danger {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+.insp-field {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.insp-diff {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+
+.insp-diff[hidden] {
+  display: none;
+}
+
+.insp-diff-label {
+  color: var(--text-muted);
+}
+
+.insp-diff-text {
+  margin: 0;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.insp-ops {
+  margin: 0;
+  padding: 0 0 0 18px;
+  color: var(--text-muted);
+  display: grid;
+  gap: 2px;
+}
+
+.insp-status {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.insp-status-ok {
+  color: var(--ok);
+}
+
+.insp-status-warn {
+  color: var(--warn);
+}
+
+.insp-status-err {
+  color: var(--err);
+}

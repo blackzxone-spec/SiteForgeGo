@@ -59,6 +59,17 @@ function apiFetch(path, options = {}) {
 
 const previewIframe = document.getElementById("preview");
 
+// Шаг 21b: перезагрузка iframe превью после мутаций блока/Undo/Redo —
+// query-параметр ?sf_rev=<rev> на том же previewOrigin снимает устаревший
+// кэш; слушатель bridge.js живёт в родительском окне и переживает
+// навигацию iframe, SF_VIEWPORT_READY приходит заново. Первичная загрузка
+// остаётся строго `${cfg.origin}/` без параметров.
+let previewOriginCache = "";
+function reloadPreviewIframe(rev) {
+  if (previewOriginCache === "") return;
+  previewIframe.src = `${previewOriginCache}/?sf_rev=${encodeURIComponent(String(rev))}`;
+}
+
 // initPreviewBridge получает сессионные параметры превью с защищённого
 // эндпоинта /api/preview-config (X-SF-Token + Host/Origin), подключает
 // iframe к точному previewOrigin и вешает слушатель bridge.js. Все четыре
@@ -87,6 +98,22 @@ async function initPreviewBridge() {
   const hoverEl = document.getElementById("hover-block");
   const selectEl = document.getElementById("select-block");
   statusEl.hidden = false;
+  // Шаг 21b: ID проекта для панели правки — previewConfig.project (опциональное
+  // поле сервера) с фоллбэком на ?project= в URL страницы. Если проект пуст,
+  // панель показывает «Проект не подключён» и не делает запросов к
+  // /api/projects/... (стенд Шага 20: InspectorAPI не подключён).
+  const projectFromCfg =
+    typeof cfg.project === "string" && cfg.project !== ""
+      ? cfg.project
+      : new URLSearchParams(location.search).get("project") || "";
+  previewOriginCache = cfg.origin;
+  if (window.SFInspector) {
+    window.SFInspector.init({
+      apiFetch,
+      project: projectFromCfg,
+      reloadPreview: reloadPreviewIframe,
+    });
+  }
   window.SFPreviewBridge.attachPreviewBridge({
     iframe: previewIframe,
     nonce: cfg.nonce,
@@ -101,6 +128,9 @@ async function initPreviewBridge() {
       } else if (msg.type === "SF_SELECT") {
         selectEl.textContent = msg.blockId;
         selectEl.classList.add("selected");
+        // Шаг 21b: панель правки загружает состояние выбранного блока
+        // (при непустом project; иначе — только нейтральный статус).
+        if (window.SFInspector) window.SFInspector.onBlockSelected(msg.blockId);
       }
     },
   });
