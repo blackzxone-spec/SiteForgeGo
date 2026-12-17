@@ -88,12 +88,29 @@ type URLMap struct {
 	Pages []URLPage `json:"pages"`
 }
 
-// URLPage — одна страница карты.
+// Статусы страниц urlmap.json (Шаг 17). Deploy Gate (Шаг 26) использует
+// skipped_limit/external для проверки полноты автономной сборки.
+const (
+	URLStatusCaptured     = "captured"      // страница обойдена и скопирована в working/
+	URLStatusSkippedLimit = "skipped_limit" // внутренняя страница вне лимита обхода (страницы/глубина)
+	URLStatusExternal     = "external"      // ссылка на сторонний origin (не клонируется)
+)
+
+// URLPage — одна страница карты маршрутов (Шаг 17).
 type URLPage struct {
-	URL    string `json:"url"`
-	Path   string `json:"path"`
-	Status string `json:"status"` // cloned | failed | skipped
-	Title  string `json:"title,omitempty"`
+	// OriginalURL — нормализованный URL донора (после редиректов;
+	// UTM-метки отброшены, якорь страницы удалён — якоря живут в ссылках).
+	OriginalURL string `json:"original_url"`
+	// LocalFile — путь проекта (от корня проекта): файл рабочей копии
+	// (например, "working/about.html"); пусто для external/skipped_limit.
+	LocalFile string `json:"local_file,omitempty"`
+	// SEOSlug — человекочитаемый слаг страницы (Шаг 24: редактируемый URL);
+	// пуст для external/skipped_limit.
+	SEOSlug string `json:"seo_slug,omitempty"`
+	// Status — captured | skipped_limit | external.
+	Status string `json:"status"`
+	// Title — <title> захваченной страницы.
+	Title string `json:"title,omitempty"`
 }
 
 // AssetRegistry — assets.json: реестр локализованных ресурсов (SPEC_v3.md §4.2).
