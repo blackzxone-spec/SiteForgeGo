@@ -46,7 +46,16 @@
   <main class="workspace">
     <section class="preview-pane">
       <div class="preview-frame" id="preview-frame">
-        <iframe id="preview" src="http://127.0.0.1:8788/" title="Превью клонированного сайта"></iframe>
+        <!-- Шаг 20b: sandbox изолирует превью от редактора; allow-same-origin
+             сохранён, чтобы event.origin postMessage оставался точным
+             (sandbox без него дал бы opaque-origin "null" и сломал проверку
+             event.origin === previewOrigin в bridge.js). -->
+        <iframe
+          id="preview"
+          src="http://127.0.0.1:8788/"
+          sandbox="allow-scripts allow-same-origin"
+          title="Превью клонированного сайта"
+        ></iframe>
       </div>
     </section>
 
@@ -58,7 +67,24 @@
         <button type="button" class="tab" data-tab="deploy" role="tab">Деплой</button>
       </div>
       <div class="tab-panel active" id="panel-inspector" role="tabpanel">
-        Контекстный инспектор — выделение блоков и окно Diff появятся на Шагах 20–21.
+        <p class="inspector-note">
+          Контекстный инспектор: наведение и выбор блоков работают через мост
+          превью (Шаг 20); окно Diff — Шаг 21.
+        </p>
+        <div class="preview-status" id="preview-status" hidden>
+          <div class="preview-status-row">
+            <span>Инспектор</span>
+            <span class="badge warn" id="bridge-state">ожидание…</span>
+          </div>
+          <div class="preview-status-row">
+            <span>Наведение</span>
+            <span class="block-label" id="hover-block">—</span>
+          </div>
+          <div class="preview-status-row">
+            <span>Выбран</span>
+            <span class="block-label" id="select-block">—</span>
+          </div>
+        </div>
       </div>
       <div class="tab-panel" id="panel-facts" role="tabpanel" hidden>
         Факты и ассеты — таблица верификации facts.json / assets.json появится на Шаге 22.
@@ -87,6 +113,7 @@
     </div>
   </footer>
 
+  <script src="/js/bridge.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

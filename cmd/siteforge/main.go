@@ -203,10 +203,9 @@ func runServer(opts *options, web embed.FS) error {
 const jobStateFile = "job_state.json"
 
 // runDesktop — десктопный режим: API-сервер на cfg.ui_addr (сессионный
-// токен, проверки Host/Origin, встроенный фронтенд), затем окно в
-// системном браузере с изолированным профилем.
-// Preview-сервер (8788) подключается при появлении рабочего проекта
-// (вехи 2–3): конструктор готов — server.NewPreviewServer.
+// токен, проверки Host/Origin, встроенный фронтенд), preview-сервер на
+// cfg.preview_addr (:8788) и окно в системном браузере с изолированным
+// профилем.
 func runDesktop(opts *options, web embed.FS) error {
 	cfg, err := config.Load(opts.configPath)
 	if err != nil {
@@ -233,6 +232,32 @@ func runDesktop(opts *options, web embed.FS) error {
 		return fmt.Errorf("desktop: раннер задач: %w", err)
 	}
 	server.NewJobsAPI(runner).Register(uiMux)
+
+	// Шаг 20b: preview-сервер (:8788) и передача его сессионных параметров
+	// редактору. До появления эндпоинта выбора проектов (вехи 2–3) корнем
+	// превью служит пустой каталог в каталоге данных: iframe показывает
+	// пустое превью, а мост bridge.js работает с nonce сессии.
+	previewRoot := filepath.Join(filepath.Dir(mgr.BaseDir), "preview")
+	if err := os.MkdirAll(previewRoot, 0o755); err != nil {
+		return fmt.Errorf("desktop: каталог превью: %w", err)
+	}
+	previewSrv, err := server.NewPreviewServer(cfg.PreviewAddr, previewRoot, "http://"+cfg.UIAddr)
+	if err != nil {
+		return fmt.Errorf("desktop: preview-сервер: %w", err)
+	}
+	if err := previewSrv.Start(); err != nil {
+		return fmt.Errorf("desktop: preview-сервер на %s: %w", cfg.PreviewAddr, err)
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if shutdownErr := previewSrv.Shutdown(shutdownCtx); shutdownErr != nil {
+			fmt.Fprintf(os.Stderr, "siteforge: сбой остановки preview-сервера: %v\n", shutdownErr)
+		}
+	}()
+	// /api/preview-config: nonce + точный previewOrigin для bridge.js
+	// (префикс /api/ под X-SF-Token и Host/Origin APIServer'ом).
+	registerPreviewConfig(uiMux, previewSrv, "http://"+previewSrv.Addr())
 
 	apiSrv, err := server.NewAPIServer(cfg.UIAddr)
 	if err != nil {

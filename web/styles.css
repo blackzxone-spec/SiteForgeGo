@@ -353,3 +353,39 @@ body {
     max-height: 30vh;
   }
 }
+
+/* --- Шаг 20b: статус моста превью (панель инспектора) ---------------------- */
+
+.inspector-note {
+  margin: 0 0 10px;
+  color: var(--text-muted);
+}
+
+.preview-status {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.preview-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.block-label {
+  font-family: ui-monospace, monospace;
+  color: var(--text);
+}
+
+.block-label.selected {
+  color: var(--ok);
+  outline: 1px solid var(--ok);
+  border-radius: 4px;
+  padding: 0 4px;
+}

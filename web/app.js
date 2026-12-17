@@ -55,6 +55,61 @@ function apiFetch(path, options = {}) {
   return fetch(path, { ...options, headers, cache: "no-store" });
 }
 
+// --- Шаг 20b: мост превью (postMessage nonce/origin) -------------------------
+
+const previewIframe = document.getElementById("preview");
+
+// initPreviewBridge получает сессионные параметры превью с защищённого
+// эндпоинта /api/preview-config (X-SF-Token + Host/Origin), подключает
+// iframe к точному previewOrigin и вешает слушатель bridge.js. Все четыре
+// условия приёма сообщений (origin, source, nonce, белый список) проверяет
+// SFPreviewBridge; в UI выводятся только через textContent.
+async function initPreviewBridge() {
+  let cfg;
+  try {
+    const resp = await apiFetch("/api/preview-config");
+    if (!resp.ok) return;
+    cfg = await resp.json();
+  } catch {
+    return; // Нет API-слоя (серверный режим) — мост остаётся отключённым.
+  }
+  if (
+    !cfg ||
+    typeof cfg.nonce !== "string" ||
+    cfg.nonce === "" ||
+    typeof cfg.origin !== "string" ||
+    cfg.origin === ""
+  ) {
+    return;
+  }
+  const statusEl = document.getElementById("preview-status");
+  const stateEl = document.getElementById("bridge-state");
+  const hoverEl = document.getElementById("hover-block");
+  const selectEl = document.getElementById("select-block");
+  statusEl.hidden = false;
+  window.SFPreviewBridge.attachPreviewBridge({
+    iframe: previewIframe,
+    nonce: cfg.nonce,
+    origin: cfg.origin,
+    onEvent(msg) {
+      // Безопасный вывод: только textContent и классы, никогда innerHTML.
+      if (msg.type === "SF_VIEWPORT_READY") {
+        stateEl.textContent = "готов";
+        stateEl.className = "badge ok";
+      } else if (msg.type === "SF_HOVER") {
+        hoverEl.textContent = msg.blockId;
+      } else if (msg.type === "SF_SELECT") {
+        selectEl.textContent = msg.blockId;
+        selectEl.classList.add("selected");
+      }
+    },
+  });
+  // Подключение iframe к точному previewOrigin (порт из ответа сервера,
+  // не захардкожен в HTML); перезагрузка гарантирует, что SF_VIEWPORT_READY
+  // будет отправлен уже после навешивания слушателя.
+  previewIframe.src = `${cfg.origin}/`;
+}
+
 // --- Heartbeat-контроль окна (Шаг 04, SPEC_v3.md §1) ------------------------
 // Сервер фиксирует обращения и при закрытии окна прекращает их получение.
 
@@ -315,7 +370,10 @@ async function main() {
   beat();
   setInterval(beat, 3000); // Шаг 04: heartbeat-контроль закрытия окна.
   await initSession();
-  if (sessionOk) connectSSE();
+  if (sessionOk) {
+    initPreviewBridge();
+    connectSSE();
+  }
 }
 
 main();

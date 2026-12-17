@@ -10,6 +10,8 @@ import (
 	"os"
 	"sync/atomic"
 	"time"
+
+	"siteforge/internal/server"
 )
 
 const (
@@ -58,6 +60,18 @@ func newUIMux(web fs.FS, beats *heartbeatTracker) (*http.ServeMux, error) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	return mux, nil
+}
+
+// registerPreviewConfig монтирует GET /api/preview-config (Шаг 20b): выдаёт
+// редактору (web/js/bridge.js) сессионный nonce превью и точный previewOrigin
+// для проверки postMessage из iframe. Префикс /api/ защищён APIServer'ом
+// (X-SF-Token constant-time + Host/Origin), поэтому nonce не утекает на
+// неавторизованные cross-origin запросы. Вызывать до APIServer.Start.
+func registerPreviewConfig(mux *http.ServeMux, preview *server.PreviewServer, origin string) {
+	mux.HandleFunc("GET /api/preview-config", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, "{\"nonce\":%q,\"origin\":%q}\n", preview.SessionNonce(), origin)
+	})
 }
 
 // basicAuth — middleware обязательной Basic Auth (SPEC_v3.md §2:

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"siteforge"
+	"siteforge/internal/server"
 )
 
 func TestParseOptionsDefaults(t *testing.T) {
@@ -311,6 +314,176 @@ func TestWebFSStep19Assets(t *testing.T) {
 			if !strings.Contains(string(body), want) {
 				t.Errorf("%s: в ответе нет %q", c.path, want)
 			}
+		}
+	}
+}
+
+// --- Шаг 20b: выдача previewNonce/previewOrigin под X-SF-Token ---------------
+
+// newPreviewConfigStack собирает полный десктопный контур Шага 20b:
+// PreviewServer (:0) + uiMux с /api/preview-config + APIServer (:0) поверх.
+// Возвращает базовый URL API, токен и nonce превью.
+func newPreviewConfigStack(t *testing.T) (base, token, nonce, origin string) {
+	t.Helper()
+	preview, err := server.NewPreviewServer("127.0.0.1:0", t.TempDir(), "http://127.0.0.1:8787")
+	if err != nil {
+		t.Fatalf("NewPreviewServer: %v", err)
+	}
+	if err := preview.Start(); err != nil {
+		t.Fatalf("preview Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := preview.Shutdown(ctx); err != nil {
+			t.Errorf("preview Shutdown: %v", err)
+		}
+	})
+
+	mux, err := newUIMux(siteforge.WebFS, &heartbeatTracker{})
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	origin = "http://" + preview.Addr()
+	registerPreviewConfig(mux, preview, origin)
+
+	api, err := server.NewAPIServer("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("NewAPIServer: %v", err)
+	}
+	if err := api.Start(mux); err != nil {
+		t.Fatalf("api Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := api.Shutdown(ctx); err != nil {
+			t.Errorf("api Shutdown: %v", err)
+		}
+	})
+	return "http://" + api.Addr(), api.Token(), preview.SessionNonce(), origin
+}
+
+func TestPreviewConfigEndpoint(t *testing.T) {
+	base, token, nonce, origin := newPreviewConfigStack(t)
+
+	// Без X-SF-Token эндпоинт закрыт: nonce не утекает.
+	resp, err := http.Get(base + "/api/preview-config")
+	if err != nil {
+		t.Fatalf("GET без токена: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("статус без токена = %d, хочу 401", resp.StatusCode)
+	}
+	if strings.Contains(string(body), nonce) {
+		t.Error("nonce утечёт в ответ без токена")
+	}
+
+	// С токеном — 200 и точные значения сессии превью.
+	req, err := http.NewRequest(http.MethodGet, base+"/api/preview-config", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("X-SF-Token", token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET с токеном: %v", err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("статус с токеном = %d, хочу 200: %s", resp.StatusCode, body)
+	}
+	var cfg struct {
+		Nonce  string `json:"nonce"`
+		Origin string `json:"origin"`
+	}
+	if err := json.Unmarshal(body, &cfg); err != nil {
+		t.Fatalf("разбор JSON: %v (%s)", err, body)
+	}
+	if cfg.Nonce != nonce {
+		t.Errorf("nonce = %q, хочу сессионный %q", cfg.Nonce, nonce)
+	}
+	if cfg.Origin != origin {
+		t.Errorf("origin = %q, хочу %q", cfg.Origin, origin)
+	}
+
+	// Точка /session не раскрывает preview-nonce (разделение каналов).
+	resp, err = http.Get(base + "/session")
+	if err != nil {
+		t.Fatalf("GET /session: %v", err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if strings.Contains(string(body), nonce) {
+		t.Error("/session раскрывает preview-nonce")
+	}
+}
+
+func TestPreviewConfigHostOriginGuards(t *testing.T) {
+	base, token, _, _ := newPreviewConfigStack(t)
+	url := base + "/api/preview-config"
+
+	// Чужой Host (DNS rebinding) — 403 даже с валидным токеном.
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("X-SF-Token", token)
+	req.Host = "evil.example.com"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET с чужим Host: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("статус с чужим Host = %d, хочу 403", resp.StatusCode)
+	}
+
+	// Чужой Origin (cross-site) — 403.
+	req, err = http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("X-SF-Token", token)
+	req.Header.Set("Origin", "http://evil.example.com")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET с чужим Origin: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("статус с чужим Origin = %d, хочу 403", resp.StatusCode)
+	}
+}
+
+// TestWebFSStep20BridgeAsset — web/js/bridge.js вшит //go:embed all:web
+// (директива all: покрывает новые подкаталоги) и отдаётся маршрутизатором UI.
+func TestWebFSStep20BridgeAsset(t *testing.T) {
+	mux, err := newUIMux(siteforge.WebFS, &heartbeatTracker{})
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/js/bridge.js")
+	if err != nil {
+		t.Fatalf("GET /js/bridge.js: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("чтение тела: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("статус = %d, хочу 200", resp.StatusCode)
+	}
+	for _, want := range []string{"SFPreviewBridge", "attachPreviewBridge", "SF_VIEWPORT_READY"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("в bridge.js нет %q", want)
 		}
 	}
 }

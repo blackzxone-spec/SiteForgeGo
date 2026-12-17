@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -337,5 +338,30 @@ func TestPreviewServerNonceUniquePerSession(t *testing.T) {
 	b := newTestPreviewServer(t, map[string]string{"index.html": "<html><body></body></html>"})
 	if a.SessionNonce() == b.SessionNonce() {
 		t.Error("nonce двух сессий превью совпали")
+	}
+}
+
+// Шаг 20b: инжекция тега <script> изменяет длину тела HTML — заголовок
+// Content-Length от http.ServeContent устаревает; обработчик обязан
+// пересчитать его под фактический размер внедрённого документа.
+func TestPreviewServerContentLengthAfterInjection(t *testing.T) {
+	ps := newTestPreviewServer(t, map[string]string{
+		"index.html": "<html><body><p>превью</p></body></html>",
+	})
+	resp, err := http.Get("http://" + ps.Addr() + "/")
+	if err != nil {
+		t.Fatalf("GET /: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("чтение тела: %v", err)
+	}
+	if !strings.Contains(string(body), InjectorPath) {
+		t.Fatalf("инжекция не произошла, тест Content-Length некорректен")
+	}
+	want := strconv.Itoa(len(body))
+	if got := resp.Header.Get("Content-Length"); got != want {
+		t.Errorf("Content-Length = %s, после инжекции обязан быть %s (длина тела %d)", got, want, len(body))
 	}
 }
