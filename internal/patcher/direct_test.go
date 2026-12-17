@@ -471,3 +471,109 @@ func TestFactErrorsRollback(t *testing.T) {
 		t.Error("ревизия изменена при отклонённых операциях")
 	}
 }
+
+// --- Удаление блока (Шаг 21a) ------------------------------------------------
+
+func TestRemoveBlock(t *testing.T) {
+	m, id := newDirectProject(t)
+	d := NewDirectEditor(m)
+	rev := currentRev(t, m, id)
+
+	if err := d.RemoveBlock(id, rev, "sf-blk-002"); err != nil {
+		t.Fatalf("RemoveBlock: %v", err)
+	}
+	html := string(readWorking(t, m, id, "index.html"))
+	if strings.Contains(html, "sf-blk-002") {
+		t.Errorf("удалённый блок остался в index.html: %s", html)
+	}
+	if !strings.Contains(html, "sf-blk-001") || !strings.Contains(html, "sf-blk-004") {
+		t.Errorf("соседние блоки затронуты удалением: %s", html)
+	}
+	dm := readDOMMap(t, m, id)
+	for _, b := range dm.Blocks {
+		if b.ID == "sf-blk-002" {
+			t.Error("запись удалённого блока осталась в dom_map.json")
+		}
+	}
+	if currentRev(t, m, id) != rev+1 {
+		t.Errorf("ревизия = %d, хочу %d", currentRev(t, m, id), rev+1)
+	}
+	// Undo восстанавливает блок целиком (снимок до правки).
+	if err := m.Undo(id); err != nil {
+		t.Fatalf("Undo: %v", err)
+	}
+	if !strings.Contains(string(readWorking(t, m, id, "index.html")), "sf-blk-002") {
+		t.Error("Undo не восстановил удалённый блок")
+	}
+}
+
+func TestRemoveBlockErrors(t *testing.T) {
+	m, id := newDirectProject(t)
+	d := NewDirectEditor(m)
+	rev := currentRev(t, m, id)
+
+	before := readWorking(t, m, id, "index.html")
+	if err := d.RemoveBlock(id, rev-1, "sf-blk-001"); !errors.Is(err, ErrRevisionConflict) {
+		t.Errorf("ожидался ErrRevisionConflict, получено: %v", err)
+	}
+	if err := d.RemoveBlock(id, rev, "sf-blk-099"); !errors.Is(err, ErrBlockNotFound) {
+		t.Errorf("ожидался ErrBlockNotFound, получено: %v", err)
+	}
+	if err := d.RemoveBlock(id, rev, "sf-blk-9"); err == nil {
+		t.Error("принят некорректный ID блока")
+	}
+	if !bytes.Equal(before, readWorking(t, m, id, "index.html")) {
+		t.Error("index.html изменён при отклонённых операциях")
+	}
+	if currentRev(t, m, id) != rev {
+		t.Error("ревизия изменена при отклонённых операциях")
+	}
+}
+
+// --- Загрузка WEBP и отказ SVG (Шаг 21a) -------------------------------------
+
+func TestUploadImageWebP(t *testing.T) {
+	m, id := newDirectProject(t)
+	d := NewDirectEditor(m)
+	rev := currentRev(t, m, id)
+	// Синтетический WEBP: контейнер RIFF + «WEBP» (достаточно сигнатуры).
+	src := filepath.Join(t.TempDir(), "photo.webp")
+	webp := append([]byte("RIFF"), make([]byte, 4)...)
+	webp = append(webp, []byte("WEBPVP8 ")...)
+	webp = append(webp, make([]byte, 16)...)
+	if err := os.WriteFile(src, webp, 0o644); err != nil {
+		t.Fatalf("запись тестового WEBP: %v", err)
+	}
+	rel, err := d.UploadImage(id, rev, "sf-blk-002", src)
+	if err != nil {
+		t.Fatalf("UploadImage(webp): %v", err)
+	}
+	if !strings.HasSuffix(rel, ".webp") {
+		t.Errorf("путь %q не имеет расширения .webp", rel)
+	}
+	reg := readAssetRegistry(t, m, id)
+	if len(reg.Assets) != 1 || reg.Assets[0].MIMEType != "image/webp" || reg.Assets[0].Origin != storage.OriginUserUploaded {
+		t.Errorf("реестр ассетов некорректен: %+v", reg.Assets)
+	}
+}
+
+func TestUploadImageRejectsSVG(t *testing.T) {
+	m, id := newDirectProject(t)
+	d := NewDirectEditor(m)
+	rev := currentRev(t, m, id)
+	// SVG со скриптом: XSS-вектор в превью обязан отклоняться по magic bytes.
+	src := filepath.Join(t.TempDir(), "evil.svg")
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>`)
+	if err := os.WriteFile(src, svg, 0o644); err != nil {
+		t.Fatalf("запись тестового SVG: %v", err)
+	}
+	if _, err := d.UploadImage(id, rev, "sf-blk-002", src); err == nil {
+		t.Fatal("SVG-файл принят как изображение")
+	}
+	if string(readWorking(t, m, id, "index.html")) != directHTML {
+		t.Error("index.html изменён при отклонённой загрузке SVG")
+	}
+	if currentRev(t, m, id) != rev {
+		t.Error("ревизия изменена при отклонённой загрузке SVG")
+	}
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -11,7 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"siteforge/internal/ai"
+	"siteforge/internal/config"
 	"siteforge/internal/server"
+	"siteforge/internal/storage"
 )
 
 const (
@@ -72,6 +76,34 @@ func registerPreviewConfig(mux *http.ServeMux, preview *server.PreviewServer, or
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, "{\"nonce\":%q,\"origin\":%q}\n", preview.SessionNonce(), origin)
 	})
+}
+
+// newInspectorEditor best-effort строит AI-редактор блоков (Шаг 21a): опрашивает
+// GET {base_url}/models для заполнения model_id и создаёт пул слотов с
+// редактором. Возвращает nil, если слот worker настроить нельзя (LLM-сервер
+// не запущен или слот не сконфигурирован): тогда инспектор регистрируется
+// с nil-редактором, эндпоинт предпросмотра патчей отвечает 503, а прямые
+// правки, загрузка изображений и Undo/Redo работают штатно. Ошибки AI не
+// роняют запуск десктопного режима.
+func newInspectorEditor(cfg *config.Config, mgr *storage.Manager) *ai.Editor {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, st := range config.AutoDetectProviders(ctx, cfg) {
+		if st.Err != nil {
+			fmt.Fprintf(os.Stderr, "siteforge: слот %q: %v\n", st.Provider, st.Err)
+		}
+	}
+	pool, err := ai.NewPool(cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "siteforge: AI-редактор отключён: %v\n", err)
+		return nil
+	}
+	ed, err := ai.NewEditor(pool, mgr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "siteforge: AI-редактор отключён: %v\n", err)
+		return nil
+	}
+	return ed
 }
 
 // basicAuth — middleware обязательной Basic Auth (SPEC_v3.md §2:

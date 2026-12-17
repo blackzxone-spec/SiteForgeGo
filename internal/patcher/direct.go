@@ -47,11 +47,12 @@ const (
 var hexColorRe = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$`)
 
 // uploadExts — белые списки типов загружаемых изображений и расширений имён
-// файлов (загрузка фото пользователя, Шаг 16).
+// файлов (загрузка фото пользователя, Шаг 16; WEBP добавлен Шагом 21a).
 var uploadExts = map[string]string{
 	"image/png":  ".png",
 	"image/jpeg": ".jpg",
 	"image/gif":  ".gif",
+	"image/webp": ".webp",
 }
 
 // UploadImage копирует изображение с диска пользователя в working/assets/img/,
@@ -59,11 +60,11 @@ var uploadExts = map[string]string{
 // контейнера) и регистрирует файл в assets.json с origin=user_uploaded. Все
 // изменения — одна транзакция storage.Mutate под контролем baseRev.
 //
-// Источник srcPath обязан быть файлом изображения PNG/JPEG/GIF (проверка по
-// сигнатуре; GIF — дополнительно декодером стандартной библиотеки), прочие
-// типы отклоняются до каких-либо изменений хранилища. При любой ошибке ни
-// файл, ни index.html, ни assets.json не изменяются. Возвращает относительный
-// путь записи в реестре (working/assets/img/...).
+// Источник srcPath обязан быть файлом изображения PNG/JPEG/GIF/WEBP (проверка
+// по сигнатуре; GIF — дополнительно декодером стандартной библиотеки), прочие
+// типы (SVG, скрипты) отклоняются до каких-либо изменений хранилища. При
+// любой ошибке ни файл, ни index.html, ни assets.json не изменяются.
+// Возвращает относительный путь записи в реестре (working/assets/img/...).
 func (d *DirectEditor) UploadImage(projectID string, baseRev int, blockID, srcPath string) (string, error) {
 	if d == nil || d.Mgr == nil {
 		return "", errors.New("патчер: не задан менеджер хранилища")
@@ -304,6 +305,54 @@ func (d *DirectEditor) MoveSection(projectID string, baseRev int, blockID string
 	})
 }
 
+// RemoveBlock удаляет блок sf-blk-XXX из рабочей копии (детерминированная
+// операция Шага 21: панель правки блока): блок отсоединяется от родителя,
+// карта блоков пересобирается (запись удалённого блока исчезает), index.html
+// перезаписывается. Одна атомарная транзакция storage.Mutate под контролем
+// baseRev (ErrRevisionConflict при устаревшем снимке); снимок ревизии до
+// правки — основа Undo (восстанавливает блок целиком).
+func (d *DirectEditor) RemoveBlock(projectID string, baseRev int, blockID string) error {
+	if d == nil || d.Mgr == nil {
+		return errors.New("патчер: не задан менеджер хранилища")
+	}
+	if baseRev < 1 {
+		return fmt.Errorf("патчер: base_rev %d обязан быть >= 1", baseRev)
+	}
+	if !blockIDRe.MatchString(blockID) {
+		return fmt.Errorf("патчер: некорректный ID блока %q (ожидался sf-blk-XXX)", blockID)
+	}
+	return d.mutateEdit(projectID, baseRev, "remove_block", func(projDir string, tx *storage.Tx, root *html.Node) error {
+		blocks, err := collectBlocks(root)
+		if err != nil {
+			return err
+		}
+		el := findBlockByID(blocks, blockID)
+		if el == nil {
+			return fmt.Errorf("%w: %s отсутствует в %s/index.html", ErrBlockNotFound, blockID, storage.DirWorking)
+		}
+		if el.Parent == nil {
+			return fmt.Errorf("патчер: remove_block для %s: блок не имеет родителя", blockID)
+		}
+		el.Parent.RemoveChild(el)
+		finalBlocks, err := collectBlocks(root)
+		if err != nil {
+			return err
+		}
+		var domMap indexer.DOMMap
+		if err := tx.ReadJSON(domMapRel, &domMap); err != nil {
+			return fmt.Errorf("патчер: не удалось прочитать %s: %w", domMapRel, err)
+		}
+		if err := writeDOMMap(tx, domMap, finalBlocks, nil); err != nil {
+			return err
+		}
+		var buf bytes.Buffer
+		if err := html.Render(&buf, root); err != nil {
+			return err
+		}
+		return tx.WriteFile(filepath.Join(storage.DirWorking, "index.html"), buf.Bytes(), 0o644)
+	})
+}
+
 // ConfirmFact подтверждает факт в facts.json (verified=true): замена донорских
 // данных считается подтверждением по регламенту аудитора Шагов 11/15; Deploy
 // Gate Шага 26 блокирует публикацию неподтверждённых фактов.
@@ -386,8 +435,9 @@ func (d *DirectEditor) checkBaseRev(projectID string, baseRev int) error {
 }
 
 // readUploadedImage читает файл пользователя и проверяет, что это изображение
-// PNG/JPEG/GIF (по сигнатуре; GIF — дополнительно декодером стандартной
-// библиотеки). Прочие типы отклоняются до каких-либо изменений хранилища.
+// PNG/JPEG/GIF/WEBP (по сигнатуре; GIF — дополнительно декодером стандартной
+// библиотеки). Прочие типы (SVG, скрипты и т.п.) отклоняются до каких-либо
+// изменений хранилища: превью блока не должно исполнять чужой код (XSS).
 func readUploadedImage(srcPath string) ([]byte, string, error) {
 	info, err := os.Stat(srcPath)
 	if err != nil {
@@ -412,8 +462,10 @@ func readUploadedImage(srcPath string) ([]byte, string, error) {
 		if _, err := gif.DecodeConfig(bytes.NewReader(data)); err == nil {
 			return data, "image/gif", nil
 		}
+	case hasWebPSignature(data):
+		return data, "image/webp", nil
 	}
-	return nil, "", fmt.Errorf("патчер: файл %q не является изображением PNG/JPEG/GIF", srcPath)
+	return nil, "", fmt.Errorf("патчер: файл %q не является изображением PNG/JPEG/GIF/WEBP", srcPath)
 }
 
 func hasPNGSignature(d []byte) bool {
@@ -426,6 +478,12 @@ func hasJPEGSignature(d []byte) bool {
 
 func hasGIFFlag(d []byte) bool {
 	return len(d) >= 6 && (string(d[:6]) == "GIF87a" || string(d[:6]) == "GIF89a")
+}
+
+// hasWebPSignature проверяет сигнатуру контейнера RIFF/WEBP: «RIFF» + размер
+// + «WEBP» на смещении 8 (Шаг 21a: загрузка WEBP в панель инспектора).
+func hasWebPSignature(d []byte) bool {
+	return len(d) >= 12 && string(d[:4]) == "RIFF" && string(d[8:12]) == "WEBP"
 }
 
 // attachImage подключает изображение к блоку: у <img> (включая сам блок)

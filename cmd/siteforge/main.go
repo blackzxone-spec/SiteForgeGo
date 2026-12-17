@@ -233,6 +233,14 @@ func runDesktop(opts *options, web embed.FS) error {
 	}
 	server.NewJobsAPI(runner).Register(uiMux)
 
+	// Шаг 21a: эндпоинты панели правки блока (состояние блока sf-blk-XXX,
+	// предпросмотр и применение AI-патча с проверкой base_rev, прямые
+	// детерминированные правки, загрузка изображений, Undo/Redo). AI-редактор
+	// строится best-effort: при недоступном слоте worker предпросмотр патчей
+	// отвечает 503, остальные эндпоинты работают. Регистрация до APIServer.Start:
+	// маршруты /api/* наследуют X-SF-Token и Host/Origin от APIServer'а.
+	server.NewInspectorAPI(mgr, newInspectorEditor(cfg, mgr)).Register(uiMux)
+
 	// Шаг 20b: preview-сервер (:8788) и передача его сессионных параметров
 	// редактору. До появления эндпоинта выбора проектов (вехи 2–3) корнем
 	// превью служит пустой каталог в каталоге данных: iframe показывает

@@ -437,6 +437,10 @@ func TestPreviewConfigHostOriginGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET с чужим Host: %v", err)
 	}
+	// Тело вычитывается полностью: ранний Body.Close() без вычитывания
+	// оставляет keep-alive соединение в полуоткрытом состоянии, и
+	// APIServer.Shutdown не может закрыть его (гонка завершения стенда).
+	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("статус с чужим Host = %d, хочу 403", resp.StatusCode)
@@ -453,6 +457,7 @@ func TestPreviewConfigHostOriginGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET с чужим Origin: %v", err)
 	}
+	io.Copy(io.Discard, resp.Body) // см. комментарий выше: вычитывание тела
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("статус с чужим Origin = %d, хочу 403", resp.StatusCode)
