@@ -5,7 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Школа «Умник» — лендинг с ленивыми медиа</title>
   <meta name="verification" content="donor-site-verification-token-abc123">
-  <!-- CSS с @import и url(...) — предмет локализации Шага 08 (css.Tokenizer) -->
+  <!-- Шаб 08: <base> и CSP-meta подлежат удалению локализатором; base href="" задан
+       намеренно — все относительные URL фикстуры разрешаются от корня сервера. -->
+  <base href="/">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:;">
+  <!-- CSS с @import и url(...) — предмет локализации Шага 08 (css_rewriter.go) -->
   <link rel="stylesheet" href="styles/main.css">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
 </head>
@@ -22,7 +26,7 @@
   </svg>
 
   <header class="header">
-    <a class="logo" href="/"><img src="logo.svg" alt="Логотип школы «Умник»" width="120" height="40"></a>
+    <a class="logo" href="/"><img src="logo.svg" alt="Логотип школы «Умник»" width="120" height="40" integrity="sha256-1mnVYp9BUpmpIv1mcaZVQmsC4swZbcGNu5Ae1ZsW6Wo=" crossorigin="anonymous"></a>
     <nav class="menu" aria-label="Основное меню">
       <a href="#courses">Курсы</a>
       <a href="#reviews">Отзывы</a>
@@ -32,6 +36,9 @@
 
   <main>
     <section class="hero">
+      <!-- Шаг 08: внешний SVG-спрайт: <use href="sprite.svg#..."> — ресурс для локализации
+           (внутренние ссылки #icon-check/#icon-star скачиванию не подлежат). -->
+      <p class="sprite-demo"><svg class="icon" width="16" height="16"><use href="sprite.svg#icon-mail"></use></svg>Напишите нам в Telegram</p>
       <!-- <picture> с несколькими source: webp и мобильный вариант (Шаг 08: picture/source) -->
       <picture>
         <source type="image/webp" srcset="images/hero.webp">
@@ -95,6 +102,8 @@
 
     <section class="apply" id="apply">
       <h2>Записаться на бесплатное занятие</h2>
+      <!-- Шаг 08: inline style с background-image — предмет переписывания локализатором. -->
+      <div class="promo" style="background-image:url(images/pattern.svg);min-height:64px"></div>
       <!-- Форма с чужим action донора: подлежит замене обработчиком siteforge-formd (Шаг 25) -->
       <form action="https://crm.old-school-crm.ru/api/lead" method="post">
         <input type="hidden" name="utm_source" value="donor-landing">

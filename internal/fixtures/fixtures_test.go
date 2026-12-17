@@ -90,7 +90,7 @@ func TestLazyMediaAssetChain(t *testing.T) {
 	s := Start(t, "lazy_media")
 	paths := []string{
 		"/styles/main.css", "/styles/extra.css",
-		"/fonts/inter-latin.woff2",
+		"/fonts/font.woff2", "/sprite.svg",
 		"/images/hero.svg", "/images/hero-mobile.svg", "/images/hero.webp", "/images/hero-bg.svg",
 		"/images/student-320.svg", "/images/student-640.svg",
 		"/images/course-320.svg", "/images/course-640.svg",

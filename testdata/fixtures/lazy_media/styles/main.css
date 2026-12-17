@@ -16,7 +16,7 @@ body {
 
 @font-face {
   font-family: "Inter";
-  src: url("../fonts/inter-latin.woff2") format("woff2");
+  src: url("../fonts/font.woff2") format("woff2");
   font-weight: 400;
   font-display: swap;
 }
