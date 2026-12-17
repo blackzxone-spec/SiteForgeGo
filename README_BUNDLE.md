@@ -86,15 +86,22 @@
 
 ---
 
-## 5. `mockups/` (7 изображений — визуальные макеты и схема)
+## 5. `mockups/` (7 текстовых описаний + 7 изображений — визуальные макеты и схема)
 
-- `01_ui_draft_initial.png` — первичный концепт главного окна.
-- `02_screen_01_main_workspace.png` — чистовой главный экран (`Main Workspace`).
-- `03_screen_02_clone_wizard_modal.png` — модальный мастер клонирования нового сайта.
-- `04_screen_03_split_view_before_after.png` — синхронный Split-View «ДО / ПОСЛЕ» на мобильной ширине.
-- `05_screen_04_school_wizard_and_audit.png` — мастер профиля школы и панель аудита фактов/ассетов.
-- `06_screen_05_ai_settings_and_deploy_gate.png` — настройки ИИ-агентов, 152-ФЗ и Deploy Gate.
-- `07_user_flow_wireframe_map_bw.png` — чёрно-белая карта переходов и вайрфреймов (`User Flow & Wireframe Map`).
+Текстовые .md-описания (источник правды для вёрстки Вехи 3, Шаги 19–24; архив
+`siteforge_mockups_md_descriptions.zip` — вне git по правилу `*.zip`):
+
+- `01_ui_draft_initial.md` — архивный драфт первичного концепта главного окна.
+- `02_screen_01_main_workspace.md` — **основной эталон** главного окна (`web/index.html`, `web/styles.css`, Шаги 19–21).
+- `03_screen_02_clone_wizard_modal.md` — модальный мастер клонирования нового сайта (Переход №1).
+- `04_screen_03_split_view_before_after.md` — Split-View «ДО / ПОСЛЕ» и тест мобильного меню (Шаг 23).
+- `05_screen_04_school_wizard_and_audit.md` — мастер профиля школы и панель аудита фактов/ассетов (Шаг 22).
+- `06_screen_05_ai_settings_and_deploy_gate.md` — настройки ИИ-агентов, 152-ФЗ и Deploy Gate (Шаги 24–28).
+- `07_user_flow_wireframe_map_bw.md` — карта переходов и вайрфреймов (`User Flow & Wireframe Map`).
+
+Изображения (в репозитории, имена сохранены как при выгрузке — сопоставление
+«изображение ↔ описание» подтверждается на визуальной сверке Шага 19):
+`Code_Generated_Image*.jpeg` (7 файлов) — визуальные макеты экранов.
 
 ---
 
