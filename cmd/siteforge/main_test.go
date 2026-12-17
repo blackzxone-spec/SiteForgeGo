@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"siteforge"
 )
 
 func TestParseOptionsDefaults(t *testing.T) {
@@ -265,5 +267,50 @@ func TestStartServerAndShutdown(t *testing.T) {
 	// После закрытия порт освобождается.
 	if _, _, err := startServer(ln.Addr().String(), mux); err != nil {
 		t.Errorf("порт не освобождён после Close: %v", err)
+	}
+}
+
+func TestWebFSStep19Assets(t *testing.T) {
+	// Production-путь Шага 19: настоящие //go:embed all:web-файлы каркаса UI
+	// (siteforge.WebFS), а не каталог на диске: index.html + styles.css +
+	// app.js обязаны быть вшиты в бинарник и отдаваться маршрутизатором UI.
+	mux, err := newUIMux(siteforge.WebFS, &heartbeatTracker{})
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	cases := []struct {
+		path        string
+		contentType string
+		wantInBody  []string
+	}{
+		{"/", "text/html", []string{"SiteForge Go", "Живой лог", "Deploy Gate", "/app.js"}},
+		{"/styles.css", "text/css", []string{"--bg", ".logs-panel", ".viewport-toggle"}},
+		{"/app.js", "javascript", []string{"X-SF-Token", "/api/events", "/heartbeat"}},
+	}
+	for _, c := range cases {
+		resp, err := http.Get(srv.URL + c.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", c.path, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("чтение %s: %v", c.path, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: статус = %d, хочу 200", c.path, resp.StatusCode)
+			continue
+		}
+		if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, c.contentType) {
+			t.Errorf("%s: Content-Type = %q, хочу %q", c.path, ct, c.contentType)
+		}
+		for _, want := range c.wantInBody {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("%s: в ответе нет %q", c.path, want)
+			}
+		}
 	}
 }

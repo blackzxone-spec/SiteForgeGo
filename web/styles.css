@@ -1,0 +1,355 @@
+/* SiteForge Go — тёмная тема каркаса UI (Шаг 19). Без фреймворков:
+   сетка toolbar / workspace / logs-panel, правая панель 360px. */
+
+:root {
+  color-scheme: dark;
+  --bg: #111318;
+  --bg-panel: #181b21;
+  --bg-elevated: #1f232b;
+  --border: #2a2f3a;
+  --text: #e6e6e6;
+  --text-muted: #8a8f98;
+  --accent: #4f8cff;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --err: #f87171;
+  --toolbar-height: 48px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: grid;
+  grid-template-rows: var(--toolbar-height) 1fr auto;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+}
+
+/* --- Верхний тулбар ------------------------------------------------------- */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.brand {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.toolbar-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.toolbar select,
+.toolbar button {
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font: inherit;
+}
+
+.toolbar button:disabled,
+.toolbar select:disabled {
+  opacity: 0.5;
+}
+
+.toolbar button:not(:disabled) {
+  cursor: pointer;
+}
+.toolbar button:not(:disabled):hover {
+  border-color: var(--accent);
+}
+
+/* Переключатель вьюпорта — семантический fieldset (a11y): снятие дефисных
+   отступов/рамок браузера + скрытая подпись для скринридеров. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.viewport-toggle {
+  display: inline-flex;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.viewport-toggle button {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.viewport-toggle button:first-child {
+  border-radius: 6px 0 0 6px;
+  margin-left: 0;
+}
+.viewport-toggle button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+.viewport-toggle button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.toolbar-status {
+  color: var(--text-muted);
+}
+.toolbar-spacer {
+  flex: 1;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.badge.ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+.badge.warn {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+.badge.err {
+  color: var(--err);
+  border-color: var(--err);
+}
+
+/* --- Рабочая область: превью + инспектор ---------------------------------- */
+
+.workspace {
+  display: grid;
+  grid-template-columns: 1fr 360px;
+  min-height: 0;
+}
+
+.preview-pane {
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  min-width: 0;
+  overflow: auto;
+}
+
+/* Рамка вьюпорта: ширина задаётся переключателем 1440/768/390 (Шаг 19). */
+.preview-frame {
+  width: 100%;
+  max-width: 1440px;
+  height: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  transition: max-width 0.15s ease;
+}
+
+.preview-frame iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  flex: 1 1 auto;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  padding: 8px 6px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.tab:hover {
+  color: var(--text);
+}
+.tab.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.tab-panel {
+  flex: 1;
+  padding: 12px;
+  overflow-y: auto;
+  color: var(--text-muted);
+}
+.tab-panel[hidden] {
+  display: none;
+}
+
+/* --- Нижняя панель живого лога -------------------------------------------- */
+
+.logs-panel {
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  max-height: 40vh;
+}
+
+.logs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: none;
+  border: 0;
+  color: var(--text);
+  padding: 6px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.logs-header .chevron {
+  transition: transform 0.15s ease;
+}
+.logs-panel.collapsed .chevron {
+  transform: rotate(-90deg);
+}
+.logs-panel.collapsed .logs-body {
+  display: none;
+}
+
+.logs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 10px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.jobs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.jobs-list:empty {
+  display: none;
+}
+
+.job-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.job-row .job-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.job-row .job-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.log-stream {
+  margin: 0;
+  flex: 1;
+  min-height: 80px;
+  max-height: 22vh;
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-muted);
+}
+
+.log-line-info {
+  color: var(--text-muted);
+}
+.log-line-ok {
+  color: var(--ok);
+}
+.log-line-warn {
+  color: var(--warn);
+}
+.log-line-err {
+  color: var(--err);
+}
+
+/* --- Узкие экраны (переключатель 390px и мобильные окна) ------------------- */
+
+@media (max-width: 900px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr auto;
+  }
+  .inspector {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    max-height: 30vh;
+  }
+}

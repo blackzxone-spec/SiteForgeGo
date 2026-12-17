@@ -1,0 +1,321 @@
+// SiteForge Go — каркас UI (Шаг 19): сессионный токен, живой лог задач по
+// SSE, heartbeat-контроль окна (Шаг 04). Без фреймворков и сборщиков:
+// обычный браузерный JavaScript, отдаётся из embed.FS сервером 8787.
+//
+// Безопасность: все запросы к /api/ несут заголовок X-SF-Token (модель
+// APIServer, Шаг 05). Токен выдаётся точкой /session (защищена
+// middleware Host/Origin). SSE-поток читается через fetch + ReadableStream,
+// потому что EventSource не умеет произвольные заголовки.
+
+const apiStatusEl = document.getElementById("api-status");
+const logStreamEl = document.getElementById("log-stream");
+const jobsListEl = document.getElementById("jobs-list");
+const progressBarEl = document.getElementById("progress-bar");
+
+let sessionToken = "";
+let sessionOk = false;
+let sseStopped = false;
+
+// --- Токен сессии и health-проверка -----------------------------------------
+
+async function initSession() {
+  try {
+    const resp = await fetch("/session", { cache: "no-store" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    sessionToken = data.token || "";
+    if (!sessionToken) throw new Error("пустой токен");
+  } catch {
+    // Серверный режим (Basic Auth) не выдаёт /session: каркас работает без
+    // API-слоя задач, бейдж честно сообщает о недоступности.
+    sessionToken = "";
+    sessionOk = false;
+    setApiStatus("API: недоступен", "err");
+    return;
+  }
+  try {
+    const resp = await apiFetch("/api/ping");
+    sessionOk = resp.ok;
+    setApiStatus(sessionOk ? "API: ok" : "API: ошибка", sessionOk ? "ok" : "err");
+  } catch {
+    sessionOk = false;
+    setApiStatus("API: недоступен", "err");
+  }
+}
+
+function setApiStatus(text, cls) {
+  apiStatusEl.textContent = text;
+  apiStatusEl.className = cls ? `badge ${cls}` : "badge";
+}
+
+// apiFetch — единственный способ обращения к API: X-SF-Token обязателен.
+function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers);
+  if (sessionToken) headers.set("X-SF-Token", sessionToken);
+  return fetch(path, { ...options, headers, cache: "no-store" });
+}
+
+// --- Heartbeat-контроль окна (Шаг 04, SPEC_v3.md §1) ------------------------
+// Сервер фиксирует обращения и при закрытии окна прекращает их получение.
+
+async function beat() {
+  try {
+    await fetch("/heartbeat", { cache: "no-store" });
+  } catch {
+    // Окно закрывается — сервер увидит молчание сам; здесь делать нечего.
+  }
+}
+
+// --- Живой лог: SSE-поток задач ----------------------------------------------
+
+// connectSSE — цикл подключения с переподключением: разрыв потока (в том
+// числе перезапуск сервера) не роняет UI, через 2 секунды попытка повторяется.
+async function connectSSE() {
+  while (!sseStopped && sessionOk) {
+    let reader = null;
+    try {
+      const resp = await apiFetch("/api/events");
+      if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
+      reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        for (let sep = buf.indexOf("\n\n"); sep >= 0; sep = buf.indexOf("\n\n")) {
+          const raw = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          handleSSEFrame(raw);
+        }
+      }
+    } catch {
+      // Обрыв связи: выходим из внутреннего цикла и переподключаемся.
+    } finally {
+      if (reader) reader.cancel().catch(() => {});
+    }
+    if (!sseStopped && sessionOk) await sleep(2000);
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// handleSSEFrame разбирает один кадр «event: <type>\ndata: <json>\n\n».
+function handleSSEFrame(raw) {
+  let event = "message";
+  const dataLines = [];
+  for (const line of raw.split("\n")) {
+    if (line.startsWith("event: ")) event = line.slice(7);
+    else if (line.startsWith("data: ")) dataLines.push(line.slice(6));
+  }
+  if (dataLines.length === 0) return;
+  let payload;
+  try {
+    payload = JSON.parse(dataLines.join("\n"));
+  } catch {
+    return; // некорректный кадр пропускаем, поток не рвём
+  }
+  if (event === "snapshot") renderSnapshot(payload.jobs || []);
+  else applyEvent(payload);
+}
+
+// renderSnapshot — восстановление списка задач из снимка состояния: первый
+// кадр SSE-потока гарантирует, что UI не зависнет на «выполняется» для
+// задач, завершившихся до подключения или при отбрасывании событий.
+function renderSnapshot(jobs) {
+  jobsListEl.textContent = "";
+  jobRows.clear(); // DOM очищен — ссылки на строки устарели
+  for (const job of jobs) upsertJobRow(job);
+  appendLogLine(`Снимок состояния: задач в реестре — ${jobs.length}`, "info");
+}
+
+// applyEvent — живое событие задачи: строка лога + обновление строки задачи.
+function applyEvent(ev) {
+  const time = ev.at ? new Date(ev.at).toLocaleTimeString() : "";
+  const who = ev.job_id ? `[${ev.job_id}]` : "";
+  const step = ev.step ? ` (${ev.step})` : "";
+  let cls = "info";
+  let text = "";
+  switch (ev.type) {
+    case "job.started":
+      text = `задача отправлена: ${ev.message || ""}`;
+      cls = "info";
+      break;
+    case "job.resumed":
+      text = `задача возобновлена с чекпойнта ${ev.done || 0}/${ev.total || 0}`;
+      cls = "warn";
+      break;
+    case "job.log":
+      text = ev.message || "";
+      cls = "info";
+      break;
+    case "job.progress":
+      text = `прогресс: ${ev.done || 0}/${ev.total || 0}`;
+      cls = "info";
+      break;
+    case "job.step_done":
+      text = `шаг завершён: ${ev.done || 0}/${ev.total || 0}`;
+      cls = "info";
+      break;
+    case "job.succeeded":
+      text = "задача завершена успешно";
+      cls = "ok";
+      break;
+    case "job.failed":
+      text = `задача остановлена: ${ev.message || "ошибка шага"}`;
+      cls = "err";
+      break;
+    case "job.canceled":
+      text = "задача отменена";
+      cls = "warn";
+      break;
+    default:
+      text = `${ev.type || "событие"}: ${ev.message || ""}`;
+      cls = "info";
+  }
+  appendLogLine(`${time} ${who}${step} ${text}`.trim(), cls);
+  // Задача, отправленная после снимка состояния, создаёт строку списка
+  // по первому же живому событию (иначе список оставался бы пустым).
+  if (ev.job_id) ensureJobRow(ev);
+  if (ev.type === "job.progress" && ev.total > 0) {
+    progressBarEl.style.width = `${Math.round((100 * ev.done) / ev.total)}%`;
+    setJobCount(ev.job_id, ev.done, ev.total);
+  }
+  if (["job.succeeded", "job.failed", "job.canceled"].includes(ev.type)) {
+    progressBarEl.style.width = "0%";
+    refreshJobRow(ev.job_id, ev.type);
+  }
+}
+
+function appendLogLine(text, cls) {
+  const line = document.createElement("div");
+  line.className = `log-line-${cls || "info"}`;
+  line.textContent = text;
+  logStreamEl.appendChild(line);
+  // Ограничение роста DOM: храним последние 500 строк живого лога.
+  while (logStreamEl.childElementCount > 500) logStreamEl.removeChild(logStreamEl.firstChild);
+  logStreamEl.scrollTop = logStreamEl.scrollHeight;
+}
+
+// jobRows — строки задач панелью лога: идентификатор задачи → элемент.
+const jobRows = new Map();
+
+// ensureJobRow — строка задачи создаётся по живому событию, если задача
+// появилась после снимка состояния (подключение к SSE после Submit).
+function ensureJobRow(ev) {
+  if (jobRows.has(ev.job_id)) return;
+  let status = "running";
+  if (ev.type === "job.succeeded") status = "succeeded";
+  else if (ev.type === "job.failed") status = "failed";
+  else if (ev.type === "job.canceled") status = "canceled";
+  upsertJobRow({
+    id: ev.job_id,
+    label: ev.message || "",
+    kind: ev.type,
+    status,
+    units_done: ev.done || 0,
+    units_total: ev.total || 0,
+  });
+}
+
+// setJobCount — счётчик «готово/всего» строки задачи на событии прогресса.
+function setJobCount(jobId, done, total) {
+  const row = jobRows.get(jobId);
+  if (row) row.querySelector(".job-count").textContent = `${done}/${total}`;
+}
+
+function upsertJobRow(job) {
+  let row = jobRows.get(job.id);
+  if (!row) {
+    row = document.createElement("li");
+    row.className = "job-row";
+    const label = document.createElement("span");
+    label.className = "job-label";
+    const status = document.createElement("span");
+    status.className = "badge";
+    const count = document.createElement("span");
+    count.className = "job-count";
+    row.append(label, status, count);
+    jobsListEl.appendChild(row);
+    jobRows.set(job.id, row);
+  }
+  row.querySelector(".job-label").textContent = `${job.id} — ${job.label || job.kind}`;
+  const statusEl = row.querySelector(".badge");
+  statusEl.textContent = job.status;
+  statusEl.className = `badge ${statusClass(job.status)}`;
+  row.querySelector(".job-count").textContent =
+    job.units_total > 0 ? `${job.units_done}/${job.units_total}` : "";
+}
+
+function refreshJobRow(jobId, finalType) {
+  const row = jobRows.get(jobId);
+  if (!row) return;
+  const statusEl = row.querySelector(".badge");
+  const status =
+    finalType === "job.succeeded"
+      ? "succeeded"
+      : finalType === "job.failed"
+        ? "failed"
+        : "canceled";
+  statusEl.textContent = status;
+  statusEl.className = `badge ${statusClass(status)}`;
+}
+
+function statusClass(status) {
+  if (status === "succeeded") return "ok";
+  if (status === "failed") return "err";
+  if (status === "running") return "warn";
+  return "";
+}
+
+// --- Органы управления каркаса ------------------------------------------------
+
+// Переключатель вьюпорта превью: 1440 / 768 / 390 px (Шаг 19; полноценный
+// мобильный контроль — Шаг 23).
+for (const btn of document.querySelectorAll(".viewport-toggle button")) {
+  btn.addEventListener("click", () => {
+    for (const other of document.querySelectorAll(".viewport-toggle button")) {
+      other.classList.toggle("active", other === btn);
+    }
+    document.getElementById("preview-frame").style.maxWidth = `${btn.dataset.width}px`;
+  });
+}
+
+// Вкладки правой панели: Инспектор / Факты и Ассеты / SEO и URL / Деплой.
+for (const tab of document.querySelectorAll(".tab")) {
+  tab.addEventListener("click", () => {
+    for (const other of document.querySelectorAll(".tab")) {
+      other.classList.toggle("active", other === tab);
+    }
+    for (const panel of document.querySelectorAll(".tab-panel")) {
+      const active = panel.id === `panel-${tab.dataset.tab}`;
+      panel.classList.toggle("active", active);
+      panel.hidden = !active;
+    }
+  });
+}
+
+// Сворачивание панели живого лога.
+const logsPanel = document.getElementById("logs-panel");
+const logsToggle = document.getElementById("logs-toggle");
+logsToggle.addEventListener("click", () => {
+  const collapsed = logsPanel.classList.toggle("collapsed");
+  logsToggle.setAttribute("aria-expanded", String(!collapsed));
+});
+
+// --- Запуск --------------------------------------------------------------------
+
+window.addEventListener("pagehide", () => {
+  sseStopped = true;
+});
+
+async function main() {
+  beat();
+  setInterval(beat, 3000); // Шаг 04: heartbeat-контроль закрытия окна.
+  await initSession();
+  if (sessionOk) connectSSE();
+}
+
+main();

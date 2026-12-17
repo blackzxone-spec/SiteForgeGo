@@ -4,52 +4,89 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SiteForge Go</title>
-  <style>
-    :root { color-scheme: dark; }
-    body {
-      margin: 0;
-      height: 100vh;
-      display: grid;
-      place-items: center;
-      background: #111318;
-      color: #e6e6e6;
-      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-    }
-    .card { text-align: center; max-width: 40rem; padding: 2rem; }
-    h1 { font-size: 1.6rem; margin: 0 0 0.5rem; }
-    .muted { color: #8a8f98; }
-    #status { margin-top: 1rem; font-variant-numeric: tabular-nums; }
-    .ok { color: #4ade80; }
-    .err { color: #f87171; }
-  </style>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="card">
-    <h1>SiteForge Go</h1>
-    <p class="muted">Шаг 04: стартовый каркас (проверка //go:embed all:web и heartbeat-контроля окна).</p>
-    <p id="status" class="muted">heartbeat: подключение…</p>
-  </div>
-  <script>
-    // Heartbeat-контроль окна: сервер (8787) фиксирует обращения и при
-    // закрытии окна прекращает их получение (Шаг 04, SPEC_v3.md §1).
-    const statusEl = document.getElementById("status");
-    async function beat() {
-      try {
-        const resp = await fetch("/heartbeat", { cache: "no-store" });
-        if (resp.ok) {
-          statusEl.textContent = "heartbeat: ok (" + new Date().toLocaleTimeString() + ")";
-          statusEl.className = "ok";
-        } else {
-          statusEl.textContent = "heartbeat: ошибка HTTP " + resp.status;
-          statusEl.className = "err";
-        }
-      } catch {
-        statusEl.textContent = "heartbeat: нет связи с сервером";
-        statusEl.className = "err";
-      }
-    }
-    beat();
-    setInterval(beat, 3000);
-  </script>
+  <!-- Верхний тулбар (Шаг 19): проект, страницы, вьюпорт, Undo/Redo, статусы.
+       Списки проектов/страниц и Undo/Redo подключатся эндпоинтами на шагах
+       вехи 3–4; до этого элементы отключены (каркас). -->
+  <header class="toolbar">
+    <span class="brand">SiteForge Go</span>
+
+    <label class="toolbar-field">Проект
+      <select id="project-select" disabled title="Список проектов появится с эндпоинтом проектов">
+        <option>—</option>
+      </select>
+    </label>
+    <label class="toolbar-field">Страница
+      <select id="page-select" disabled title="Список страниц из urlmap.json — появится с выбором проекта">
+        <option>—</option>
+      </select>
+    </label>
+
+    <fieldset class="viewport-toggle">
+      <legend class="visually-hidden">Ширина превью</legend>
+      <button type="button" data-width="1440" class="active">1440px</button>
+      <button type="button" data-width="768">768px</button>
+      <button type="button" data-width="390">390px</button>
+    </fieldset>
+
+    <button type="button" id="undo-btn" disabled title="Отмена — подключение на Шаге 21">Undo</button>
+    <button type="button" id="redo-btn" disabled title="Повтор — подключение на Шаге 21">Redo</button>
+
+    <span class="toolbar-status">Локальная/облачная LLM: <span id="llm-status" class="badge">—</span></span>
+    <span class="toolbar-status">Deploy Gate: <span id="deploy-gate" class="badge warn">не готов</span></span>
+
+    <span class="toolbar-spacer"></span>
+    <span id="api-status" class="badge">API: подключение…</span>
+  </header>
+
+  <!-- Рабочая область: холст превью + правая панель инспектора (360px). -->
+  <main class="workspace">
+    <section class="preview-pane">
+      <div class="preview-frame" id="preview-frame">
+        <iframe id="preview" src="http://127.0.0.1:8788/" title="Превью клонированного сайта"></iframe>
+      </div>
+    </section>
+
+    <aside class="inspector">
+      <div class="tabs" role="tablist" aria-label="Панели инспектора">
+        <button type="button" class="tab active" data-tab="inspector" role="tab">Инспектор</button>
+        <button type="button" class="tab" data-tab="facts" role="tab">Факты и Ассеты</button>
+        <button type="button" class="tab" data-tab="seo" role="tab">SEO и URL</button>
+        <button type="button" class="tab" data-tab="deploy" role="tab">Деплой</button>
+      </div>
+      <div class="tab-panel active" id="panel-inspector" role="tabpanel">
+        Контекстный инспектор — выделение блоков и окно Diff появятся на Шагах 20–21.
+      </div>
+      <div class="tab-panel" id="panel-facts" role="tabpanel" hidden>
+        Факты и ассеты — таблица верификации facts.json / assets.json появится на Шаге 22.
+      </div>
+      <div class="tab-panel" id="panel-seo" role="tabpanel" hidden>
+        SEO и URL — редактор slug/title/description появится на Шаге 24.
+      </div>
+      <div class="tab-panel" id="panel-deploy" role="tabpanel" hidden>
+        Деплой — проверка Deploy Gate и публикация появятся на Шагах 26–28.
+      </div>
+    </aside>
+  </main>
+
+  <!-- Нижняя сворачиваемая панель: живой лог задач и прогресс (SSE). -->
+  <footer class="logs-panel" id="logs-panel">
+    <button type="button" class="logs-header" id="logs-toggle" aria-expanded="true" aria-controls="logs-body">
+      <span>Живой лог</span>
+      <span class="chevron" aria-hidden="true">▾</span>
+    </button>
+    <div class="logs-body" id="logs-body">
+      <ul class="jobs-list" id="jobs-list" aria-label="Задачи"></ul>
+      <div class="progress-track" title="Прогресс текущей задачи">
+        <div class="progress-bar" id="progress-bar"></div>
+      </div>
+      <pre class="log-stream" id="log-stream" role="log" aria-label="Поток событий задач"></pre>
+    </div>
+  </footer>
+
+  <script src="/app.js"></script>
 </body>
 </html>

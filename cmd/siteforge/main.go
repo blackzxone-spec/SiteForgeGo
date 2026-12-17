@@ -16,14 +16,17 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
 
 	"siteforge"
 	"siteforge/internal/config"
+	"siteforge/internal/jobs"
 	"siteforge/internal/launcher"
 	"siteforge/internal/server"
+	"siteforge/internal/storage"
 )
 
 const (
@@ -195,6 +198,10 @@ func runServer(opts *options, web embed.FS) error {
 	}
 }
 
+// jobStateFile — имя файла состояния раннера задач (контракт internal/jobs,
+// Шаги 18–19): хранится в каталоге данных рядом с projects/.
+const jobStateFile = "job_state.json"
+
 // runDesktop — десктопный режим: API-сервер на cfg.ui_addr (сессионный
 // токен, проверки Host/Origin, встроенный фронтенд), затем окно в
 // системном браузере с изолированным профилем.
@@ -211,6 +218,22 @@ func runDesktop(opts *options, web embed.FS) error {
 	if err != nil {
 		return err
 	}
+
+	// Шаг 19: раннер фоновых задач и эндпоинты управления/SSE живого лога
+	// на том же маршрутизаторе (префикс /api/ наследует X-SF-Token и
+	// Host/Origin от APIServer). Состояние задач — job_state.json в каталоге
+	// данных рядом с projects/; каталог создаст storage.WriteJSONAtomic при
+	// первой записи.
+	mgr, err := storage.NewManager(false)
+	if err != nil {
+		return fmt.Errorf("desktop: хранилище проектов: %w", err)
+	}
+	runner, err := jobs.NewRunner(filepath.Join(filepath.Dir(mgr.BaseDir), jobStateFile))
+	if err != nil {
+		return fmt.Errorf("desktop: раннер задач: %w", err)
+	}
+	server.NewJobsAPI(runner).Register(uiMux)
+
 	apiSrv, err := server.NewAPIServer(cfg.UIAddr)
 	if err != nil {
 		return fmt.Errorf("desktop: API-сервер: %w", err)
