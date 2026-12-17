@@ -93,14 +93,9 @@ type Applier struct {
 // NewApplier создаёт патчер поверх менеджера хранилища.
 func NewApplier(mgr *storage.Manager) *Applier { return &Applier{Mgr: mgr} }
 
-// Apply применяет документ патча к проекту одной атомарной транзакцией
-// storage.Mutate: проверка base_rev до транзакции, валидация всех операций до
-// записи, запись index.html + dom_map.json + custom_overrides.css только при
-// успехе всех операций. При любой ошибке состояние проекта не меняется.
-func (a *Applier) Apply(projectID string, doc *storage.PatchDocument) error {
-	if a == nil || a.Mgr == nil {
-		return errors.New("патчер: не задан менеджер хранилища")
-	}
+// checkPatchDoc проверяет форму документа патча до любых обращений
+// к хранилищу (общая пре-проверка Apply и Validate).
+func checkPatchDoc(doc *storage.PatchDocument) error {
 	if doc == nil {
 		return errors.New("патчер: не передан документ патча")
 	}
@@ -109,6 +104,104 @@ func (a *Applier) Apply(projectID string, doc *storage.PatchDocument) error {
 	}
 	if len(doc.Ops) == 0 {
 		return errors.New("патчер: патч не содержит операций")
+	}
+	return nil
+}
+
+// Validate выполняет полный контроль валидности патча БЕЗ записи на диск:
+// проверка base_rev, разбор и парсинг working/index.html, сбор блоков и фаза 1
+// валидации всех операций (белые списки, маркеры <1>...</1>, диапазоны index).
+// Используется AI-редактором (internal/ai/editor.go) для отбраковки ответа
+// модели до формирования предпросмотра Diff; Apply повторно валидирует патч
+// внутри транзакции независимо.
+func (a *Applier) Validate(projectID string, doc *storage.PatchDocument) error {
+	if a == nil || a.Mgr == nil {
+		return errors.New("патчер: не задан менеджер хранилища")
+	}
+	if err := checkPatchDoc(doc); err != nil {
+		return err
+	}
+	meta, err := a.Mgr.ReadMeta(projectID)
+	if err != nil {
+		return err
+	}
+	if doc.BaseRev != meta.Rev {
+		return fmt.Errorf("%w: патч base_rev=%d, текущая ревизия проекта=%d", ErrRevisionConflict, doc.BaseRev, meta.Rev)
+	}
+	root, _, err := readWorkingDOM(a.Mgr, projectID)
+	if err != nil {
+		return err
+	}
+	blocks, err := collectBlocks(root)
+	if err != nil {
+		return err
+	}
+	_, _, err = validateOps(doc, blocks)
+	return err
+}
+
+// BlockContext — контекст одного блока sf-blk-XXX для промптов AI-редактора:
+// тег элемента и его исходное innerHTML (основа для токенайзера маркеров).
+type BlockContext struct {
+	ID        string
+	Tag       string
+	InnerHTML string
+}
+
+// ReadBlockContext извлекает из working/index.html проекта блок blockID и
+// возвращает его тег и сериализованный innerHTML. Ошибка ErrBlockNotFound —
+// если блок отсутствует; некорректный формат ID отклоняется до чтения диска.
+func ReadBlockContext(mgr *storage.Manager, projectID, blockID string) (*BlockContext, error) {
+	if mgr == nil {
+		return nil, errors.New("патчер: не задан менеджер хранилища")
+	}
+	if !blockIDRe.MatchString(blockID) {
+		return nil, fmt.Errorf("патчер: некорректный ID блока %q (ожидался sf-blk-XXX)", blockID)
+	}
+	root, _, err := readWorkingDOM(mgr, projectID)
+	if err != nil {
+		return nil, err
+	}
+	blocks, err := collectBlocks(root)
+	if err != nil {
+		return nil, err
+	}
+	el := findBlockByID(blocks, blockID)
+	if el == nil {
+		return nil, fmt.Errorf("%w: %s отсутствует в %s/index.html", ErrBlockNotFound, blockID, storage.DirWorking)
+	}
+	inner, err := renderChildren(el)
+	if err != nil {
+		return nil, err
+	}
+	return &BlockContext{ID: blockID, Tag: strings.ToLower(el.Data), InnerHTML: string(inner)}, nil
+}
+
+// readWorkingDOM читает и парсит working/index.html проекта; возвращает корень
+// документа и путь к каталогу проекта.
+func readWorkingDOM(mgr *storage.Manager, projectID string) (*html.Node, string, error) {
+	projDir := mgr.ProjectDir(projectID)
+	src, err := os.ReadFile(filepath.Join(projDir, storage.DirWorking, "index.html"))
+	if err != nil {
+		return nil, "", fmt.Errorf("патчер: не удалось прочитать %s/index.html: %w", storage.DirWorking, err)
+	}
+	root, err := html.Parse(bytes.NewReader(src))
+	if err != nil {
+		return nil, "", fmt.Errorf("патчер: разбор %s/index.html: %w", storage.DirWorking, err)
+	}
+	return root, projDir, nil
+}
+
+// Apply применяет документ патча к проекту одной атомарной транзакцией
+// storage.Mutate: проверка base_rev до транзакции, валидация всех операций до
+// записи, запись index.html + dom_map.json + custom_overrides.css только при
+// успехе всех операций. При любой ошибке состояние проекта не меняется.
+func (a *Applier) Apply(projectID string, doc *storage.PatchDocument) error {
+	if a == nil || a.Mgr == nil {
+		return errors.New("патчер: не задан менеджер хранилища")
+	}
+	if err := checkPatchDoc(doc); err != nil {
+		return err
 	}
 
 	meta, err := a.Mgr.ReadMeta(projectID)
@@ -143,14 +236,9 @@ func applyDoc(mgr *storage.Manager, projectID string, tx *storage.Tx, doc *stora
 		return fmt.Errorf("%w: патч base_rev=%d, текущая ревизия проекта=%d", ErrRevisionConflict, doc.BaseRev, cur.Rev)
 	}
 
-	projDir := mgr.ProjectDir(projectID)
-	src, err := os.ReadFile(filepath.Join(projDir, storage.DirWorking, "index.html"))
+	root, projDir, err := readWorkingDOM(mgr, projectID)
 	if err != nil {
-		return fmt.Errorf("патчер: не удалось прочитать %s/index.html: %w", storage.DirWorking, err)
-	}
-	root, err := html.Parse(bytes.NewReader(src))
-	if err != nil {
-		return fmt.Errorf("патчер: разбор %s/index.html: %w", storage.DirWorking, err)
+		return err
 	}
 
 	var domMap indexer.DOMMap
@@ -164,73 +252,9 @@ func applyDoc(mgr *storage.Manager, projectID string, tx *storage.Tx, doc *stora
 	}
 
 	// --- Фаза 1: валидация ВСЕХ операций до каких-либо изменений. ---
-	var styles []styledOp
-	textBlocks := make(map[string]bool) // ID блоков, для которых обновится Text карты
-	for _, op := range doc.Ops {
-		if !blockIDRe.MatchString(op.ID) {
-			return fmt.Errorf("патчер: некорректный ID блока %q (ожидался sf-blk-XXX)", op.ID)
-		}
-		el := findBlockByID(blocks, op.ID)
-		if el == nil {
-			return fmt.Errorf("%w: %s отсутствует в %s/index.html", ErrBlockNotFound, op.ID, storage.DirWorking)
-		}
-		switch op.Op {
-		case storage.OpSetText:
-			if err := checkExtraFields(op, true, false); err != nil {
-				return fmt.Errorf("операция set_text для %s: %w", op.ID, err)
-			}
-			if strings.TrimSpace(op.Text) == "" {
-				return fmt.Errorf("патчер: set_text для %s: пустой текст", op.ID)
-			}
-			// Маркеры ответа модели обязаны соответствовать исходным inline-тегам блока.
-			if _, err := safeTextFor(el, op.Text); err != nil {
-				return fmt.Errorf("патчер: set_text для %s: %w", op.ID, err)
-			}
-			textBlocks[op.ID] = true
-		case storage.OpSetStyle:
-			if err := checkExtraFields(op, false, false); err != nil {
-				return fmt.Errorf("операция set_style для %s: %w", op.ID, err)
-			}
-			if op.Prop == "" || op.Value == "" {
-				return fmt.Errorf("патчер: set_style для %s: обязательны prop и value", op.ID)
-			}
-			if !AllowedCSSProps[op.Prop] {
-				return fmt.Errorf("патчер: set_style для %s: свойство %q вне белого списка CSS-свойств", op.ID, op.Prop)
-			}
-			if unsafeCSSVal.MatchString(op.Value) {
-				return fmt.Errorf("патчер: set_style для %s: значение %q содержит запрещённые символы или конструкции", op.ID, op.Value)
-			}
-			styles = append(styles, styledOp{blockID: op.ID, prop: op.Prop, value: op.Value})
-		case storage.OpSetAttr:
-			if err := checkExtraFields(op, false, false); err != nil {
-				return fmt.Errorf("операция set_attr для %s: %w", op.ID, err)
-			}
-			if !AllowedAttrs[op.Prop] {
-				return fmt.Errorf("патчер: set_attr для %s: атрибут %q вне белого списка (alt, title, href)", op.ID, op.Prop)
-			}
-			if op.Value == "" {
-				return fmt.Errorf("патчер: set_attr для %s: пустое значение атрибута %q", op.ID, op.Prop)
-			}
-			if op.Prop == "href" && unsafeSchemeRe.MatchString(op.Value) {
-				return fmt.Errorf("патчер: set_attr для %s: href с запрещённой схемой %q", op.ID, op.Value)
-			}
-		case storage.OpRemoveBlock:
-			if err := checkExtraFields(op, false, false); err != nil {
-				return fmt.Errorf("операция remove_block для %s: %w", op.ID, err)
-			}
-		case storage.OpMoveBlock:
-			if err := checkExtraFields(op, false, true); err != nil {
-				return fmt.Errorf("операция move_block для %s: %w", op.ID, err)
-			}
-			if op.Index == nil {
-				return fmt.Errorf("патчер: move_block для %s: не задан index", op.ID)
-			}
-			if *op.Index < 0 || *op.Index > len(blocks)-1 {
-				return fmt.Errorf("патчер: move_block для %s: index %d вне диапазона 0..%d", op.ID, *op.Index, len(blocks)-1)
-			}
-		default:
-			return fmt.Errorf("патчер: неизвестная операция %q (разрешены set_text, set_style, set_attr, remove_block, move_block)", op.Op)
-		}
+	styles, textBlocks, err := validateOps(doc, blocks)
+	if err != nil {
+		return err
 	}
 
 	// --- Фаза 2: применение операций в памяти (запись — только после успеха). ---
@@ -301,6 +325,82 @@ func applyDoc(mgr *storage.Manager, projectID string, tx *storage.Tx, doc *stora
 		return err
 	}
 	return nil
+}
+
+// validateOps — фаза 1 валидации: каждая операция патча проверяется на форму
+// (checkExtraFields), белые списки операций/свойств/атрибутов, наличие блока и
+// корректность маркеров <1>...</1>; возвращает отложенные правки CSS и множество
+// ID блоков с обновлённым текстом. Никаких изменений состояния не вносит.
+func validateOps(doc *storage.PatchDocument, blocks []*html.Node) ([]styledOp, map[string]bool, error) {
+	var styles []styledOp
+	textBlocks := make(map[string]bool) // ID блоков, для которых обновится Text карты
+	for _, op := range doc.Ops {
+		if !blockIDRe.MatchString(op.ID) {
+			return nil, nil, fmt.Errorf("патчер: некорректный ID блока %q (ожидался sf-blk-XXX)", op.ID)
+		}
+		el := findBlockByID(blocks, op.ID)
+		if el == nil {
+			return nil, nil, fmt.Errorf("%w: %s отсутствует в %s/index.html", ErrBlockNotFound, op.ID, storage.DirWorking)
+		}
+		switch op.Op {
+		case storage.OpSetText:
+			if err := checkExtraFields(op, true, false); err != nil {
+				return nil, nil, fmt.Errorf("операция set_text для %s: %w", op.ID, err)
+			}
+			if strings.TrimSpace(op.Text) == "" {
+				return nil, nil, fmt.Errorf("патчер: set_text для %s: пустой текст", op.ID)
+			}
+			// Маркеры ответа модели обязаны соответствовать исходным inline-тегам блока.
+			if _, err := safeTextFor(el, op.Text); err != nil {
+				return nil, nil, fmt.Errorf("патчер: set_text для %s: %w", op.ID, err)
+			}
+			textBlocks[op.ID] = true
+		case storage.OpSetStyle:
+			if err := checkExtraFields(op, false, false); err != nil {
+				return nil, nil, fmt.Errorf("операция set_style для %s: %w", op.ID, err)
+			}
+			if op.Prop == "" || op.Value == "" {
+				return nil, nil, fmt.Errorf("патчер: set_style для %s: обязательны prop и value", op.ID)
+			}
+			if !AllowedCSSProps[op.Prop] {
+				return nil, nil, fmt.Errorf("патчер: set_style для %s: свойство %q вне белого списка CSS-свойств", op.ID, op.Prop)
+			}
+			if unsafeCSSVal.MatchString(op.Value) {
+				return nil, nil, fmt.Errorf("патчер: set_style для %s: значение %q содержит запрещённые символы или конструкции", op.ID, op.Value)
+			}
+			styles = append(styles, styledOp{blockID: op.ID, prop: op.Prop, value: op.Value})
+		case storage.OpSetAttr:
+			if err := checkExtraFields(op, false, false); err != nil {
+				return nil, nil, fmt.Errorf("операция set_attr для %s: %w", op.ID, err)
+			}
+			if !AllowedAttrs[op.Prop] {
+				return nil, nil, fmt.Errorf("патчер: set_attr для %s: атрибут %q вне белого списка (alt, title, href)", op.ID, op.Prop)
+			}
+			if op.Value == "" {
+				return nil, nil, fmt.Errorf("патчер: set_attr для %s: пустое значение атрибута %q", op.ID, op.Prop)
+			}
+			if op.Prop == "href" && unsafeSchemeRe.MatchString(op.Value) {
+				return nil, nil, fmt.Errorf("патчер: set_attr для %s: href с запрещённой схемой %q", op.ID, op.Value)
+			}
+		case storage.OpRemoveBlock:
+			if err := checkExtraFields(op, false, false); err != nil {
+				return nil, nil, fmt.Errorf("операция remove_block для %s: %w", op.ID, err)
+			}
+		case storage.OpMoveBlock:
+			if err := checkExtraFields(op, false, true); err != nil {
+				return nil, nil, fmt.Errorf("операция move_block для %s: %w", op.ID, err)
+			}
+			if op.Index == nil {
+				return nil, nil, fmt.Errorf("патчер: move_block для %s: не задан index", op.ID)
+			}
+			if *op.Index < 0 || *op.Index > len(blocks)-1 {
+				return nil, nil, fmt.Errorf("патчер: move_block для %s: index %d вне диапазона 0..%d", op.ID, *op.Index, len(blocks)-1)
+			}
+		default:
+			return nil, nil, fmt.Errorf("патчер: неизвестная операция %q (разрешены set_text, set_style, set_attr, remove_block, move_block)", op.Op)
+		}
+	}
+	return styles, textBlocks, nil
 }
 
 // safeTextFor валидирует ответ модели для блока el и возвращает безопасный HTML:
