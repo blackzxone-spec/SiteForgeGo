@@ -1,0 +1,23 @@
+/* Фикстура lazy_media: вспомогательный CSS, подключённый через @import из main.css.
+   Содержит собственные url(...) — второй уровень проверки локализатора (Шаг 08). */
+
+.t-img {
+  /* Плейсхолдер до срабатывания ленивой загрузки (data-src -> src) */
+  background-color: #f1f5f9;
+  background-image: url("../images/dots.svg");
+  min-height: 120px;
+}
+
+.hero {
+  background-image: url("../images/hero-bg.svg");
+  background-size: cover;
+}
+
+.badge--hot {
+  display: inline-block;
+  padding: 2px 10px;
+  background: #f97316;
+  color: #ffffff;
+  border-radius: 999px;
+  font-size: 12px;
+}

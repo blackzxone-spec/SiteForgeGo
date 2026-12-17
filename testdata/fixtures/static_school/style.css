@@ -1,0 +1,123 @@
+/* Фикстура static_school: типичная вёрстка лендинга онлайн-школы.
+   Ссылки на ресурсы (url(...)) — предмет локализации Шага 08. */
+
+:root {
+  --accent: #2563eb;
+  --text: #1f2937;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text);
+  background: #ffffff;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 24px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.menu a {
+  margin-left: 16px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.hero {
+  /* Фон hero — ресурс для локализации (Шаг 08) */
+  background-image: url("images/hero-bg.svg");
+  background-size: cover;
+  background-position: center;
+  color: #ffffff;
+  text-align: center;
+  padding: 96px 24px;
+}
+
+.hero h1 {
+  font-size: 2.2rem;
+  margin-bottom: 8px;
+}
+
+.btn {
+  display: inline-block;
+  margin-top: 16px;
+  padding: 12px 28px;
+  background: var(--accent);
+  color: #ffffff;
+  border-radius: 8px;
+  text-decoration: none;
+}
+
+.courses, .reviews, .license, .apply {
+  padding: 48px 24px;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.courses-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+}
+
+.course-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.course-card img {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.price {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.review {
+  border-left: 4px solid var(--accent);
+  margin: 16px 0;
+  padding: 8px 16px;
+  background: #f8fafc;
+}
+
+.lead-form input {
+  display: block;
+  margin: 8px 0;
+  padding: 10px;
+  width: 280px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+
+.lead-form button {
+  padding: 10px 24px;
+  background: var(--accent);
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+}
+
+.footer {
+  padding: 24px;
+  border-top: 1px solid #e5e7eb;
+  color: #64748b;
+}
+
+.footer a {
+  margin-right: 12px;
+  color: var(--accent);
+}
+
+@media (max-width: 768px) {
+  .courses-grid {
+    grid-template-columns: 1fr;
+  }
+}

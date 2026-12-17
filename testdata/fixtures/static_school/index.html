@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Школа «Умник» — онлайн-курсы для школьников</title>
+  <meta name="description" content="Онлайн-курсы математики, программирования и английского для школьников 7–17 лет. Подготовка к ОГЭ и ЕГЭ.">
+  <meta name="verification" content="donor-site-verification-token-abc123">
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+</head>
+<body>
+  <header class="header">
+    <a class="logo" href="/"><img src="logo.svg" alt="Логотип школы «Умник»" width="120" height="40"></a>
+    <nav class="menu" aria-label="Основное меню">
+      <a href="#courses">Курсы</a>
+      <a href="#reviews">Отзывы</a>
+      <a href="#license">Документы</a>
+      <a href="#apply">Записаться</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" id="hero">
+      <h1>Онлайн-курсы для школьников 7–17 лет</h1>
+      <p>Математика, программирование и английский. Подготовка к ОГЭ/ЕГЭ и олимпиадам.</p>
+      <a class="btn" href="#apply">Записаться на бесплатное занятие</a>
+    </section>
+
+    <section class="courses" id="courses">
+      <h2>Курсы</h2>
+      <div class="courses-grid">
+        <article class="course-card">
+          <img src="images/math-320.svg"
+               srcset="images/math-320.svg 320w, images/math-640.svg 640w"
+               sizes="(max-width: 768px) 100vw, 320px"
+               alt="Ученик решает математические примеры">
+          <h3>Математика: подготовка к ОГЭ</h3>
+          <p class="price">4 900 ₽/месяц</p>
+          <p class="teacher">Преподаватель: Мария Соколова, 12 лет опыта</p>
+        </article>
+        <article class="course-card">
+          <img src="images/code-320.svg" alt="Экран с кодом на Python">
+          <h3>Python: основы программирования</h3>
+          <p class="price">5 900 ₽/месяц</p>
+          <p class="teacher">Преподаватель: Иван Петров, Kaggle-мастер</p>
+        </article>
+        <article class="course-card">
+          <img src="images/english-320.svg" alt="Занятие по английскому языку">
+          <h3>Английский язык: Speaking Club</h3>
+          <p class="price">4 500 ₽/месяц</p>
+          <p class="teacher">Преподаватель: Анна Смирнова, CELTA</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="reviews" id="reviews">
+      <h2>Отзывы</h2>
+      <blockquote class="review">
+        <p>Сын занимается математикой полгода: с тройки вытянул твёрдую четвёрку, ОГЭ сдал на «пять». Очень довольны!</p>
+        <cite>— Елена Кузнецова, мама ученика 9 класса</cite>
+      </blockquote>
+      <blockquote class="review">
+        <p>Курсы по Python помогли сыну занять II место в школьном этапе олимпиады по информатике.</p>
+        <cite>— Сергей Астафьев, папа ученика 10 класса</cite>
+      </blockquote>
+      <blockquote class="review">
+        <p>Благодаря Speaking Club дочь преодолела страх говорить — теперь общается на английском свободно.</p>
+        <cite>— Анна Сергеевна Морозова, мама ученицы 7 класса</cite>
+      </blockquote>
+    </section>
+
+    <section class="license" id="license">
+      <h2>Документы</h2>
+      <p>Образовательная деятельность лицензирована: лицензия № Л035-01298-77/00648392 от 12.03.2021, бессрочно.</p>
+      <p>ИНН 7713245678 · КПП 771301001 · ОГРН 1097746356866</p>
+      <p>Школа «Умник» награждена почётным знаком «Образование России» в 2023 году.</p>
+      <p>Более 12 000 выпускников поступили в вузы за 2020–2025 годы.</p>
+    </section>
+
+    <section class="apply" id="apply">
+      <h2>Записаться на бесплатное занятие</h2>
+      <!-- Форма с чужим action донора: подлежит замене обработчиком siteforge-formd (Шаг 25) -->
+      <form class="lead-form" action="https://crm.old-school-crm.ru/api/lead" method="post">
+        <input type="hidden" name="utm_source" value="donor-landing">
+        <input type="hidden" name="csrf" value="donor-csrf-token-xyz">
+        <input type="text" name="name" placeholder="Ваше имя" required>
+        <input type="tel" name="phone" placeholder="Телефон" required>
+        <button type="submit">Отправить заявку</button>
+      </form>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>© 2020–2026 Школа «Умник». Все права защищены.</p>
+    <a href="https://t.me/umnik_school" rel="noopener">Telegram</a>
+    <a href="https://vk.com/umnik_school" rel="noopener">ВКонтакте</a>
+    <a href="https://play.google.com/store/apps/details?id=ru.umnik.app" rel="noopener">Android-приложение</a>
+    <a href="https://clck.ru/demo-counter" rel="noopener">Счётчик посещаемости</a>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Школа «Умник» — лендинг с ленивыми медиа</title>
+  <meta name="verification" content="donor-site-verification-token-abc123">
+  <!-- CSS с @import и url(...) — предмет локализации Шага 08 (css.Tokenizer) -->
+  <link rel="stylesheet" href="styles/main.css">
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+</head>
+<body>
+  <!-- Внешний SVG-спрайт: <use href="#..."> ссылается на symbol внутри документа.
+       Внешний sprite.svg подключается как ресурс (Шаг 08: SVG localizer). -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+    <symbol id="icon-check" viewBox="0 0 16 16">
+      <path fill="currentColor" d="M13.5 4.5l-7 7-3.5-3.5 1-1L6.5 9.5l6-6z"/>
+    </symbol>
+    <symbol id="icon-star" viewBox="0 0 16 16">
+      <path fill="currentColor" d="M8 1l2.2 4.5 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L.8 6.2l5-.7z"/>
+    </symbol>
+  </svg>
+
+  <header class="header">
+    <a class="logo" href="/"><img src="logo.svg" alt="Логотип школы «Умник»" width="120" height="40"></a>
+    <nav class="menu" aria-label="Основное меню">
+      <a href="#courses">Курсы</a>
+      <a href="#reviews">Отзывы</a>
+      <a href="#apply">Записаться</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <!-- <picture> с несколькими source: webp и мобильный вариант (Шаг 08: picture/source) -->
+      <picture>
+        <source type="image/webp" srcset="images/hero.webp">
+        <source media="(max-width: 768px)" srcset="images/hero-mobile.svg">
+        <img src="images/hero.svg" alt="Ученики на онлайн-занятии" width="1200" height="500">
+      </picture>
+      <h1>Онлайн-школа «Умник»: учитесь из любой точки страны</h1>
+      <p>Математика, программирование и английский для школьников 7–17 лет.</p>
+    </section>
+
+    <section class="courses" id="courses">
+      <h2>Курсы</h2>
+      <div class="courses-grid">
+        <article class="course-card">
+          <!-- Tilda-подобная лень: data-src/data-original вместо src (Шаг 08: lazy-атрибуты) -->
+          <img class="t-img"
+               data-src="images/student-320.svg"
+               data-original="images/student-640.svg"
+               data-srcset="images/student-320.svg 320w, images/student-640.svg 640w"
+               alt="Ученик за онлайн-занятием">
+          <h3>Индивидуальные занятия</h3>
+          <p class="price">от 900 ₽/занятие</p>
+          <p><svg class="icon" width="16" height="16"><use href="#icon-check"></use></svg>первое занятие бесплатно</p>
+        </article>
+        <article class="course-card">
+          <!-- Классический srcset + sizes -->
+          <img src="images/course-320.svg"
+               srcset="images/course-320.svg 320w, images/course-640.svg 640w"
+               sizes="(max-width: 768px) 100vw, 320px"
+               alt="Групповое онлайн-занятие">
+          <h3>Групповые курсы</h3>
+          <p class="price">от 4 500 ₽/месяц</p>
+          <p><svg class="icon" width="16" height="16"><use href="#icon-check"></use></svg>группы до 6 человек</p>
+        </article>
+        <article class="course-card">
+          <img src="images/course-640.svg" alt="Олимпиадная подготовка" loading="lazy">
+          <h3>Олимпиадная подготовка</h3>
+          <p class="price">от 6 900 ₽/месяц</p>
+          <p><svg class="icon" width="16" height="16"><use href="#icon-star"></use></svg>призёры ВсОШ каждый год</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="reviews" id="reviews">
+      <h2>Отзывы</h2>
+      <blockquote class="review">
+        <p>Двойка по математике превратилась в пятёрку за полгода занятий.</p>
+        <cite>— Елена Кузнецова, мама ученика 9 класса</cite>
+      </blockquote>
+      <blockquote class="review">
+        <p>Сын занял II место на школьном этапе олимпиады по информатике.</p>
+        <cite>— Сергей Астафьев, папа ученика 10 класса</cite>
+      </blockquote>
+    </section>
+
+    <section class="license">
+      <h2>Документы</h2>
+      <p>Лицензия № Л035-01298-77/00648392 от 12.03.2021. ИНН 7713245678 · ОГРН 1097746356866.</p>
+      <p>Более 12 000 выпускников поступили в вузы за 2020–2025 годы.</p>
+    </section>
+
+    <section class="apply" id="apply">
+      <h2>Записаться на бесплатное занятие</h2>
+      <!-- Форма с чужим action донора: подлежит замене обработчиком siteforge-formd (Шаг 25) -->
+      <form action="https://crm.old-school-crm.ru/api/lead" method="post">
+        <input type="hidden" name="utm_source" value="donor-landing">
+        <input type="text" name="name" placeholder="Ваше имя" required>
+        <input type="tel" name="phone" placeholder="Телефон" required>
+        <button type="submit">Отправить заявку</button>
+      </form>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>© 2020–2026 Школа «Умник»</p>
+    <a href="https://t.me/umnik_school" rel="noopener">Telegram</a>
+    <a href="https://vk.com/umnik_school" rel="noopener">ВКонтакте</a>
+  </footer>
+</body>
+</html>

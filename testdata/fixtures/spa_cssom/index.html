@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Школа «Умник» — курсы (SPA-версия)</title>
+  <meta name="verification" content="donor-site-verification-token-abc123">
+  <style>
+    /* Базовые стили в HTML; часть правил добавляется динамически через CSSOM (Шаг 13). */
+    body { margin: 0; font-family: system-ui, sans-serif; color: #1f2937; }
+    .header { display: flex; justify-content: space-between; padding: 12px 24px; border-bottom: 1px solid #e5e7eb; }
+    .menu a { margin-left: 16px; color: #1f2937; text-decoration: none; }
+    .hero { background: #1e3a8a; color: #fff; text-align: center; padding: 72px 24px; }
+    .courses-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; max-width: 1080px; margin: 0 auto; padding: 48px 24px; }
+    .course-card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; }
+    .license { max-width: 1080px; margin: 0 auto; padding: 0 24px 48px; }
+    .footer { padding: 24px; border-top: 1px solid #e5e7eb; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header class="header">
+      <strong>Школа «Умник»</strong>
+      <nav class="menu" aria-label="Основное меню">
+        <a href="#courses">Курсы</a>
+        <a href="#reviews">Отзывы</a>
+        <a href="#apply">Записаться</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>Онлайн-курсы для школьников</h1>
+        <p>Математика, программирование, английский. Подготовка к ОГЭ/ЕГЭ.</p>
+      </section>
+
+      <!-- Карточки курсов рендерятся скриптом ниже (JS-рендер — предмет Шага 13) -->
+      <section id="courses">
+        <div class="courses-grid" id="courses-root"></div>
+      </section>
+
+      <section class="license">
+        <h2>Документы</h2>
+        <p>Лицензия № Л035-01298-77/00648392 от 12.03.2021. ИНН 7713245678 · ОГРН 1097746356866.</p>
+      </section>
+
+      <section class="apply" id="apply" style="max-width:1080px;margin:0 auto;padding:0 24px 48px;">
+        <h2>Записаться на бесплатное занятие</h2>
+        <!-- Форма с чужим action донора: подлежит замене обработчиком siteforge-formd (Шаг 25) -->
+        <form action="https://crm.old-school-crm.ru/api/lead" method="post">
+          <input type="hidden" name="utm_source" value="donor-landing">
+          <input type="text" name="name" placeholder="Ваше имя" required>
+          <input type="tel" name="phone" placeholder="Телефон" required>
+          <button type="submit">Отправить заявку</button>
+        </form>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>© 2020–2026 Школа «Умник»</p>
+      <a href="https://t.me/umnik_school" rel="noopener">Telegram</a>
+      <a href="https://vk.com/umnik_school" rel="noopener">ВКонтакте</a>
+    </footer>
+  </div>
+
+  <script>
+    // SPA-сценарий донора: карточки курсов рендерятся на клиенте (Шаг 13).
+    const courses = [
+      { title: "Математика: подготовка к ОГЭ", price: "4 900 ₽/месяц", teacher: "Мария Соколова" },
+      { title: "Python: основы программирования", price: "5 900 ₽/месяц", teacher: "Иван Петров" },
+      { title: "Английский язык: Speaking Club", price: "4 500 ₽/месяц", teacher: "Анна Смирнова" }
+    ];
+
+    // Динамические правила CSS через CSSOM: constructable stylesheet + insertRule (Шаг 13).
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`
+      .course-card--hit { border-color: #f97316; box-shadow: 0 4px 16px rgba(249,115,22,.25); }
+      .course-card__badge { display: inline-block; margin-left: 8px; padding: 2px 8px;
+                            background: #f97316; color: #fff; border-radius: 999px; font-size: 12px; }
+    `);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    // Ещё одно правило — в таблицу документа (второй путь CSSOM).
+    document.styleSheets[0].insertRule(".hero h1 { letter-spacing: .5px; }", document.styleSheets[0].cssRules.length);
+
+    const root = document.getElementById("courses-root");
+    courses.forEach((c, i) => {
+      const card = document.createElement("article");
+      card.className = "course-card" + (i === 0 ? " course-card--hit" : "");
+      const h = document.createElement("h3");
+      h.textContent = c.title;
+      if (i === 0) {
+        const badge = document.createElement("span");
+        badge.className = "course-card__badge";
+        badge.textContent = "Хит";
+        h.appendChild(badge);
+      }
+      const price = document.createElement("p");
+      price.textContent = c.price;
+      const teacher = document.createElement("p");
+      teacher.textContent = "Преподаватель: " + c.teacher;
+      card.append(h, price, teacher);
+      root.appendChild(card);
+    });
+
+    // Блок отзывов тоже рендерится скриптом (имена — из данных донора).
+    const reviews = [
+      { text: "Сын занимается математикой полгода: с тройки вытянул твёрдую четвёрку.", author: "Елена Кузнецова, мама ученика 9 класса" },
+      { text: "Курсы по Python помогли сыну занять II место в олимпиаде по информатике.", author: "Сергей Астафьев, папа ученика 10 класса" }
+    ];
+    const revSection = document.createElement("section");
+    revSection.id = "reviews";
+    revSection.style.cssText = "max-width:1080px;margin:0 auto;padding:0 24px 48px;";
+    const revTitle = document.createElement("h2");
+    revTitle.textContent = "Отзывы";
+    revSection.appendChild(revTitle);
+    reviews.forEach(r => {
+      const bq = document.createElement("blockquote");
+      const p = document.createElement("p");
+      p.textContent = r.text;
+      const cite = document.createElement("cite");
+      cite.textContent = "— " + r.author;
+      bq.append(p, cite);
+      revSection.appendChild(bq);
+    });
+    document.querySelector("main").insertBefore(revSection, document.getElementById("apply"));
+  </script>
+</body>
+</html>

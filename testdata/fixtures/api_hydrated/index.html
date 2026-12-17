@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Школа «Умник» — закрытый API (каркас)</title>
+  <meta name="verification" content="donor-site-verification-token-abc123">
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; color: #1f2937; }
+    .header { display: flex; justify-content: space-between; padding: 12px 24px; border-bottom: 1px solid #e5e7eb; }
+    .menu a { margin-left: 16px; color: #1f2937; text-decoration: none; }
+    .courses-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; max-width: 1080px; margin: 0 auto; padding: 48px 24px; }
+    .course-card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; }
+    .license { max-width: 1080px; margin: 0 auto; padding: 0 24px 48px; }
+    .footer { padding: 24px; border-top: 1px solid #e5e7eb; color: #64748b; }
+    #courses-root:empty::before { content: "Загрузка курсов…"; color: #64748b; }
+  </style>
+</head>
+<body>
+  <!-- Пустой каркас: контент курсов приходит из закрытого API /api/courses (Шаг 13, REVERSE_ENGINEERING.md).
+       API требует кастомный заголовок X-Course-Api-Key; без него — 401. -->
+  <header class="header">
+    <strong>Школа «Умник»</strong>
+    <nav class="menu" aria-label="Основное меню">
+      <a href="#courses">Курсы</a>
+      <a href="#apply">Записаться</a>
+    </nav>
+  </header>
+
+  <main>
+    <section id="courses">
+      <h2 style="max-width:1080px;margin:24px auto 0;padding:0 24px;">Курсы</h2>
+      <div class="courses-grid" id="courses-root"></div>
+    </section>
+
+    <section class="license">
+      <h2>Документы</h2>
+      <p>Лицензия № Л035-01298-77/00648392 от 12.03.2021. ИНН 7713245678 · ОГРН 1097746356866.</p>
+    </section>
+
+    <section class="apply" id="apply" style="max-width:1080px;margin:0 auto;padding:0 24px 48px;">
+      <h2>Записаться на бесплатное занятие</h2>
+      <!-- Форма с чужим action донора: подлежит замене обработчиком siteforge-formd (Шаг 25) -->
+      <form action="https://crm.old-school-crm.ru/api/lead" method="post">
+        <input type="hidden" name="utm_source" value="donor-landing">
+        <input type="text" name="name" placeholder="Ваше имя" required>
+        <input type="tel" name="phone" placeholder="Телефон" required>
+        <button type="submit">Отправить заявку</button>
+      </form>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>© 2020–2026 Школа «Умник»</p>
+    <a href="https://t.me/umnik_school" rel="noopener">Telegram</a>
+    <a href="https://clck.ru/demo-counter" rel="noopener">Счётчик посещаемости</a>
+  </footer>
+
+  <script>
+    // Гидратация каркаса из закрытого API с кастомным заголовком (сценарий REVERSE_ENGINEERING.md).
+    fetch("/api/courses", { headers: { "X-Course-Api-Key": "fixture-key-777" } })
+      .then(resp => {
+        if (!resp.ok) throw new Error("API courses: HTTP " + resp.status);
+        return resp.json();
+      })
+      .then(data => {
+        const root = document.getElementById("courses-root");
+        (data.courses || []).forEach(c => {
+          const card = document.createElement("article");
+          card.className = "course-card";
+          const h = document.createElement("h3");
+          h.textContent = c.title;
+          const price = document.createElement("p");
+          price.textContent = c.price;
+          const teacher = document.createElement("p");
+          teacher.textContent = "Преподаватель: " + c.teacher;
+          card.append(h, price, teacher);
+          root.appendChild(card);
+        });
+      })
+      .catch(err => {
+        const root = document.getElementById("courses-root");
+        root.textContent = "Не удалось загрузить курсы: " + err.message;
+      });
+  </script>
+</body>
+</html>
