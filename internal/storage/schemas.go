@@ -41,7 +41,9 @@ const (
 	OriginSafePlaceholder = "safe_placeholder"
 )
 
-// Типы фактов в реестре facts.json (SPEC_v3.md §5.3).
+// Типы фактов в реестре facts.json (SPEC_v3.md §5.3). Базовый набор заполняет
+// сканер Шага 11; контактные данные, внешние ссылки и чужие формы добавлены
+// тем же аудитом (internal/indexer/auditor.go).
 const (
 	FactKindNumber  = "number"
 	FactKindStat    = "stat"
@@ -50,6 +52,13 @@ const (
 	FactKindOGRN    = "ogrn"
 	FactKindAward   = "award"
 	FactKindReview  = "review"
+
+	FactKindPhone   = "phone"
+	FactKindEmail   = "email"
+	FactKindAddress = "address"
+	FactKindLink    = "link"
+	FactKindForm    = "form"
+	FactKindLegal   = "legal" // юридическая форма с названием (ООО/ИП/АНО, Шаг 11)
 )
 
 // Разрешённые операции AI-патча (SPEC_v3.md §5.2). Белые списки полей
