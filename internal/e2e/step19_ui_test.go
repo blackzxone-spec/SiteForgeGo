@@ -90,6 +90,24 @@ func TestStep19UIShellLiveLog(t *testing.T) {
 	})
 	server.NewJobsAPI(runner).Register(mux)
 
+	// GET /api/preview-config (Шаг 20b): web/app.js теперь всегда запрашивает
+	// этот эндпоинт (initPreviewBridge); без маршрута журнал редактора
+	// фиксировал бы 404. Стенд отдаёт реальные nonce и previewOrigin
+	// PreviewServer (значения выставляются после Start, под мьютексом) —
+	// проверка «0 ответов ≥ 400» не ослабляется.
+	var (
+		previewCfgMu      sync.Mutex
+		previewCfgNonce   string
+		previewCfgOriginV string
+	)
+	mux.HandleFunc("GET /api/preview-config", func(w http.ResponseWriter, r *http.Request) {
+		previewCfgMu.Lock()
+		nonce, origin := previewCfgNonce, previewCfgOriginV
+		previewCfgMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, "{\"nonce\":%q,\"origin\":%q}\n", nonce, origin)
+	})
+
 	// Журнал ответов редактора: приёмка «0 ошибок/404» — любой ответ ≥ 400
 	// от 8787 (статика, /session, /api/*) делает тест упавшим.
 	var mu sync.Mutex
@@ -133,6 +151,10 @@ func TestStep19UIShellLiveLog(t *testing.T) {
 	if err := preview.Start(); err != nil {
 		t.Fatalf("PreviewServer.Start: %v", err)
 	}
+	previewCfgMu.Lock()
+	previewCfgNonce = preview.SessionNonce()
+	previewCfgOriginV = "http://" + preview.Addr()
+	previewCfgMu.Unlock()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
