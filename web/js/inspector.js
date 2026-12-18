@@ -57,26 +57,32 @@
     if (!root) return false;
 
     // Статус проекта и ревизии.
+    // Ссылки на значения строк захватываются напрямую из созданных узлов
+    // (row.lastElementChild), а НЕ через getElementById: до root.append()
+    // блоки не подключены к документу, и $(...) вернул бы null (регрессия,
+    // обнаруженная браузерным e2e Шага 21c).
     const projectBox = make("div", "insp-block");
-    projectBox.append(makeRow("Проект", "insp-project"), makeRow("Ревизия", "insp-rev"));
-    el.project = $("insp-project");
-    el.rev = $("insp-rev");
+    const projectRow = makeRow("Проект", "insp-project");
+    const revRow = makeRow("Ревизия", "insp-rev");
+    projectBox.append(projectRow, revRow);
+    el.project = projectRow.lastElementChild;
+    el.rev = revRow.lastElementChild;
 
     // Сведения о выбранном блоке.
     const blockBox = make("div", "insp-block");
-    blockBox.append(makeRow("Выбран блок", "insp-block"));
-    el.block = $("insp-block");
+    const blockRow = makeRow("Выбран блок", "insp-block");
+    blockBox.append(blockRow);
+    el.block = blockRow.lastElementChild;
     const info = make("div", "insp-block-info");
     info.id = "insp-block-info";
     info.hidden = true;
-    info.append(
-      makeRow("Тег", "insp-tag"),
-      makeRow("Тип", "insp-type"),
-      makeRow("Текст", "insp-text"),
-    );
-    el.tag = $("insp-tag");
-    el.type = $("insp-type");
-    el.text = $("insp-text");
+    const tagRow = makeRow("Тег", "insp-tag");
+    const typeRow = makeRow("Тип", "insp-type");
+    const textRow = makeRow("Текст", "insp-text");
+    info.append(tagRow, typeRow, textRow);
+    el.tag = tagRow.lastElementChild;
+    el.type = typeRow.lastElementChild;
+    el.text = textRow.lastElementChild;
     const warnings = make("ul", "insp-warnings");
     warnings.id = "insp-warnings";
     warnings.hidden = true;
