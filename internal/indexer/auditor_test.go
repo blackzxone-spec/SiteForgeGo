@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
-	"siteforge/internal/fixtures"
 	"siteforge/internal/storage"
 )
 
@@ -191,11 +191,13 @@ func TestAuditNoFalsePositivesOnSafeContent(t *testing.T) {
 // testdata/fixtures/static_school: лицензия, ИНН/ОГРН/КПП, статистика и цифры,
 // форма с чужим CRM-action и внешние ссылки (Telegram, VK, стор, счётчик).
 func TestAuditFixtureStaticSchool(t *testing.T) {
-	root, err := fixtures.FixtureRoot()
-	if err != nil {
-		t.Fatalf("FixtureRoot: %v", err)
+	// Локальная схема пути (как fixtures.FixtureRoot): импорт fixtures даёт цикл indexer→fixtures→server→indexer.
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("не удалось определить путь к исходнику теста")
 	}
-	src, err := os.ReadFile(filepath.Join(root, "static_school", "index.html"))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))
+	src, err := os.ReadFile(filepath.Join(root, "testdata", "fixtures", "static_school", "index.html"))
 	if err != nil {
 		t.Fatalf("чтение фикстуры static_school: %v", err)
 	}
