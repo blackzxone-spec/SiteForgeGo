@@ -239,7 +239,16 @@ func runDesktop(opts *options, web embed.FS) error {
 	// строится best-effort: при недоступном слоте worker предпросмотр патчей
 	// отвечает 503, остальные эндпоинты работают. Регистрация до APIServer.Start:
 	// маршруты /api/* наследуют X-SF-Token и Host/Origin от APIServer'а.
-	server.NewInspectorAPI(mgr, newInspectorEditor(cfg, mgr)).Register(uiMux)
+	aiPool := newAIPool(cfg)
+	server.NewInspectorAPI(mgr, newInspectorFromPool(aiPool, mgr)).Register(uiMux)
+
+	// Шаг 22a: эндпоинты мастера профиля школы и панели аудита (профиль,
+	// запуск обезличивания через jobs.Runner, сводка фактов/ассетов/ссылок с
+	// индикатором Deploy Gate, мутации под контролем base_rev). Регистрация
+	// до APIServer.Start: маршруты /api/* наследуют X-SF-Token и Host/Origin.
+	// Без LLM (aiPool == nil) запуск обезличивания отвечает 503, запуск не
+	// ломается; без активного проекта маршруты отвечают 404.
+	server.NewWizardAPI(mgr, runner, aiPool).Register(uiMux)
 
 	// Шаг 20b: preview-сервер (:8788) и передача его сессионных параметров
 	// редактору. До появления эндпоинта выбора проектов (вехи 2–3) корнем

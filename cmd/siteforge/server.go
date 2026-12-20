@@ -78,14 +78,13 @@ func registerPreviewConfig(mux *http.ServeMux, preview *server.PreviewServer, or
 	})
 }
 
-// newInspectorEditor best-effort строит AI-редактор блоков (Шаг 21a): опрашивает
-// GET {base_url}/models для заполнения model_id и создаёт пул слотов с
-// редактором. Возвращает nil, если слот worker настроить нельзя (LLM-сервер
-// не запущен или слот не сконфигурирован): тогда инспектор регистрируется
-// с nil-редактором, эндпоинт предпросмотра патчей отвечает 503, а прямые
-// правки, загрузка изображений и Undo/Redo работают штатно. Ошибки AI не
-// роняют запуск десктопного режима.
-func newInspectorEditor(cfg *config.Config, mgr *storage.Manager) *ai.Editor {
+// newAIPool best-effort строит пул LLM-слотов (Шаг 21a): опрашивает
+// GET {base_url}/models для заполнения model_id. Возвращает nil, если пул
+// собрать нельзя (LLM-сервер не запущен или слот не сконфигурирован): AI-
+// эндпоинты (предпросмотр инспектора, обезличивание мастера) тогда отвечают
+// 503, остальные работают штатно. Ошибки AI не роняют запуск десктопного
+// режима. Пул строится один раз и отдаётся и редактору блоков, и мастеру (22a).
+func newAIPool(cfg *config.Config) *ai.Pool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for _, st := range config.AutoDetectProviders(ctx, cfg) {
@@ -95,7 +94,16 @@ func newInspectorEditor(cfg *config.Config, mgr *storage.Manager) *ai.Editor {
 	}
 	pool, err := ai.NewPool(cfg)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "siteforge: AI-редактор отключён: %v\n", err)
+		fmt.Fprintf(os.Stderr, "siteforge: пул LLM-слотов недоступен: %v\n", err)
+		return nil
+	}
+	return pool
+}
+
+// newInspectorFromPool строит AI-редактор блоков из готового пула; nil-пул
+// (LLM недоступен) — nil-редактор (предпросмотр патчей отвечает 503).
+func newInspectorFromPool(pool *ai.Pool, mgr *storage.Manager) *ai.Editor {
+	if pool == nil {
 		return nil
 	}
 	ed, err := ai.NewEditor(pool, mgr)
