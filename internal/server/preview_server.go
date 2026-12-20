@@ -73,6 +73,11 @@ func (s *PreviewServer) Handler() http.Handler {
 	files := http.FileServer(http.Dir(s.root))
 	csp := "frame-ancestors " + s.apiOrigin
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// no-store обязателен: валидация только по Last-Modified (секундная
+		// гранулярность) не гарантирует свежий CSS после Undo — мутация и
+		// откат попадают в одну секунду, браузер получает 304 и оставляет
+		// устаревшее правило цвета в iframe.
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", csp)
 		if r.URL.Path == InjectorPath {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
