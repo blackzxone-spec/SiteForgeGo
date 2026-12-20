@@ -90,7 +90,11 @@
         <div id="inspector-edit" class="inspector-edit"></div>
       </div>
       <div class="tab-panel" id="panel-facts" role="tabpanel" hidden>
-        Факты и ассеты — таблица верификации facts.json / assets.json появится на Шаге 22.
+        <!-- Шаг 22b: мастер профиля школы (web/js/school_wizard.js) и панель
+             аудита с индикатором Deploy Gate (web/js/audit_panel.js); DOM
+             строятся скриптами через DOM API, содержимое — только textContent. -->
+        <div id="wizard-root"></div>
+        <div id="audit-root"></div>
       </div>
       <div class="tab-panel" id="panel-seo" role="tabpanel" hidden>
         SEO и URL — редактор slug/title/description появится на Шаге 24.
@@ -118,6 +122,8 @@
 
   <script src="/js/bridge.js"></script>
   <script src="/js/inspector.js"></script>
+  <script src="/js/school_wizard.js"></script>
+  <script src="/js/audit_panel.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

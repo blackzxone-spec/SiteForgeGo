@@ -551,3 +551,17 @@ body {
 .insp-status-err {
   color: var(--err);
 }
+
+/* --- Шаг 22b: мастер школы и панель аудита (web/js/school_wizard.js,
+       web/js/audit_panel.js): строки списков ужимаются в панели 360px. --- */
+.inspector .insp-warnings {
+  list-style: none;
+  padding: 0;
+}
+.inspector .job-row {
+  flex-wrap: wrap;
+}
+.inspector input[type="file"] {
+  max-width: 100%;
+  min-width: 0;
+}

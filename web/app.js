@@ -114,6 +114,23 @@ async function initPreviewBridge() {
       reloadPreview: reloadPreviewIframe,
     });
   }
+  // Шаг 22b: мастер школы и панель аудита получают тот же контракт init, что
+  // и инспектор (apiFetch + project + reloadPreview); при пустом project
+  // выводят «Проект не подключён» и не делают запросов к /api/projects/...
+  if (window.SFSchoolWizard) {
+    window.SFSchoolWizard.init({
+      apiFetch,
+      project: projectFromCfg,
+      reloadPreview: reloadPreviewIframe,
+    });
+  }
+  if (window.SFAuditPanel) {
+    window.SFAuditPanel.init({
+      apiFetch,
+      project: projectFromCfg,
+      reloadPreview: reloadPreviewIframe,
+    });
+  }
   window.SFPreviewBridge.attachPreviewBridge({
     iframe: previewIframe,
     nonce: cfg.nonce,
@@ -271,6 +288,11 @@ function applyEvent(ev) {
   if (["job.succeeded", "job.failed", "job.canceled"].includes(ev.type)) {
     progressBarEl.style.width = "0%";
     refreshJobRow(ev.job_id, ev.type);
+  }
+  // Шаг 22b: мастер школы отслеживает завершение своей задачи обезличивания
+  // по этому же SSE-потоку (после succeeded — reloadPreview + сводка аудита).
+  if (window.SFSchoolWizard && typeof window.SFSchoolWizard.onJobEvent === "function") {
+    window.SFSchoolWizard.onJobEvent(ev);
   }
 }
 

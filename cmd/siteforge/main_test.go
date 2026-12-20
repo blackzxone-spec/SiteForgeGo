@@ -521,3 +521,47 @@ func TestWebFSStep21InspectorAsset(t *testing.T) {
 		}
 	}
 }
+
+// TestWebFSStep22WizardAuditAssets — web/js/school_wizard.js (мастер профиля
+// школы) и web/js/audit_panel.js (панель аудита + индикатор Deploy Gate,
+// Шаг 22b) вшиты //go:embed all:web и отдаются маршрутизатором UI.
+func TestWebFSStep22WizardAuditAssets(t *testing.T) {
+	mux, err := newUIMux(siteforge.WebFS, &heartbeatTracker{})
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	for _, asset := range []struct {
+		path string
+		want []string
+	}{
+		{
+			"/js/school_wizard.js",
+			[]string{"SFSchoolWizard", "wiz-anon-btn", "wiz-md-input", "/jobs/anonymize"},
+		},
+		{
+			"/js/audit_panel.js",
+			[]string{"SFAuditPanel", "audit-gate", "audit-assets-filter", "/assets/replace"},
+		},
+	} {
+		resp, err := http.Get(srv.URL + asset.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", asset.path, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("чтение тела %s: %v", asset.path, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s: статус = %d, хочу 200", asset.path, resp.StatusCode)
+		}
+		for _, want := range asset.want {
+			if !strings.Contains(string(body), want) {
+				t.Errorf("в %s нет %q", asset.path, want)
+			}
+		}
+	}
+}
