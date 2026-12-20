@@ -225,6 +225,11 @@ func TestStep21InspectorDiffPreview(t *testing.T) {
 	})
 	server.NewJobsAPI(runner).Register(mux)
 	server.NewInspectorAPI(m, editor).Register(mux)
+	// Шаг 22c: стенд Шага 21 передаёт project в preview-config, поэтому
+	// web/app.js инициализирует мастер школы и панель аудита (GET /profile
+	// и GET /audit) — WizardAPI обязателен, иначе приёмка «0 ответов >= 400»
+	// упала бы на 404. Профиль/реестры фикстуры пусты — оба GET отвечают 200.
+	server.NewWizardAPI(m, runner, pool).Register(mux)
 
 	// GET /api/preview-config — зеркало cmd/siteforge.registerPreviewConfig +
 	// поле "project" (Шаг 21b: web/app.js берёт previewConfig.project для
