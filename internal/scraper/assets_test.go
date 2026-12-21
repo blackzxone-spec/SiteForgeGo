@@ -416,6 +416,56 @@ func TestRewriteUseHrefPreservesFragment(t *testing.T) {
 	}
 }
 
+// TestRewriteLazyDataSrcAnyElement — регрессия 32b (прогон 32a): lazy-load
+// атрибуты data-src/data-srcset на элементах вне img/source (div/video/iframe)
+// обязаны переписываться в локализованные пути; повторная обработка img
+// идемпотентна.
+func TestRewriteLazyDataSrcAnyElement(t *testing.T) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(
+		`<html><body>
+<div class="video-box" data-src="http://x/page/media/a.mp4"></div>
+<video data-src="http://x/page/media/b.mp4" src="http://x/page/media/b.mp4"></video>
+<div data-srcset="http://x/page/img/c.svg 1x, http://x/page/img/d.svg 2x"></div>
+<img data-src="http://x/page/img/e.png">
+</body></html>`))
+	if err != nil {
+		t.Fatalf("разбор HTML: %v", err)
+	}
+	localPaths := map[string]string{
+		"http://x/page/media/a.mp4": "working/assets/media/a.mp4",
+		"http://x/page/media/b.mp4": "working/assets/media/b.mp4",
+		"http://x/page/img/c.svg":   "working/assets/img/c.svg",
+		"http://x/page/img/d.svg":   "working/assets/img/d.svg",
+		"http://x/page/img/e.png":   "working/assets/img/e.png",
+	}
+	rewriteHTMLAttrs(doc, "http://x/page/", localPaths)
+
+	got := map[string]string{}
+	doc.Find("[data-src]").Each(func(_ int, s *goquery.Selection) {
+		key := s.Get(0).Data
+		got[key+"#data-src"] = s.AttrOr("data-src", "")
+	})
+	doc.Find("[data-srcset]").Each(func(_ int, s *goquery.Selection) {
+		got[s.Get(0).Data+"#data-srcset"] = s.AttrOr("data-srcset", "")
+	})
+	want := map[string]string{
+		"div#data-src":    "assets/media/a.mp4",
+		"video#data-src":  "assets/media/b.mp4",
+		"div#data-srcset": "assets/img/c.svg 1x, assets/img/d.svg 2x",
+		"img#data-src":    "assets/img/e.png",
+		"video#src":       "assets/media/b.mp4", // штатный src-проход видео не сломан
+	}
+	// video#src проверяется отдельно (не data-*).
+	doc.Find("video").Each(func(_ int, s *goquery.Selection) {
+		got["video#src"] = s.AttrOr("src", "")
+	})
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: получено %q, ожидалось %q", k, got[k], w)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Интеграционные: фикстура lazy_media, лимит 15 МБ, SSRF, идемпотентность
 // ---------------------------------------------------------------------------

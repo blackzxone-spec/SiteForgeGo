@@ -685,6 +685,20 @@ func rewriteHTMLAttrs(doc *goquery.Document, pageBase string, localPaths map[str
 			}))
 		}
 	})
+	// Lazy-load атрибуты на ЛЮБЫХ элементах (div/iframe/video/…): без этого
+	// прохода внешние URL донора остаются в рабочей копии (32b, прогон 32a).
+	// Повторная обработка img/source идемпотентна: уже переписанный относительный
+	// путь резолвится в URL, отсутствующий в localPaths, и остаётся без изменений.
+	doc.Find("[data-src]").Each(func(_ int, s *goquery.Selection) {
+		if v, ok := s.Attr("data-src"); ok {
+			s.SetAttr("data-src", rewriteRef(v))
+		}
+	})
+	doc.Find("[data-srcset]").Each(func(_ int, s *goquery.Selection) {
+		if v, ok := s.Attr("data-srcset"); ok {
+			s.SetAttr("data-srcset", rewriteSrcset(v))
+		}
+	})
 }
 
 // buildRegistry строит реестр assets.json: успешно скачанные → donor_unverified
