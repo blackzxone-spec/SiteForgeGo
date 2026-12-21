@@ -289,6 +289,11 @@ func runDesktop(opts *options, web embed.FS) error {
 		server.NewAISettingsAPI(cfgPath).Register(uiMux)
 	}
 
+	// Шаг 28b: эндпоинты деплоя — продакшн-сборка с Deploy Gate и SSH-выкладка
+	// с откатом (internal/deploy). Регистрация до APIServer.Start: маршруты
+	// /api/* наследуют X-SF-Token и Host/Origin.
+	server.NewDeployAPI(mgr).Register(uiMux)
+
 	// Шаг 20b: preview-сервер (:8788) и передача его сессионных параметров
 	// редактору. До появления эндпоинта выбора проектов (вехи 2–3) корнем
 	// превью служит пустой каталог в каталоге данных: iframe показывает
