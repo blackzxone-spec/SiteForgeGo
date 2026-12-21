@@ -125,6 +125,15 @@ type Client struct {
 // обрезал бы длинные SSE-стримы; таймаут одной попытки применяется контекстом
 // (provider.TimeoutSec).
 func NewClient(slot string, provider config.Provider) (*Client, error) {
+	return NewClientWithHTTPClient(slot, provider, nil)
+}
+
+// NewClientWithHTTPClient создаёт клиент слота с внешним HTTP-клиентом
+// (Шаг 24a: SSRF-защита — вызывающий код передаёт клиент с SSRFChecker, и
+// тогда КАЖДЫЙ запрос к base_url, включая редиректы completions, валидируется
+// перед каждым diaлом; без внешнего клиента действует стандартный http.Client
+// openai.DefaultConfig). httpClient == nil — стандартный клиент.
+func NewClientWithHTTPClient(slot string, provider config.Provider, httpClient *http.Client) (*Client, error) {
 	if strings.TrimSpace(slot) == "" {
 		return nil, errors.New("ai: NewClient: имя слота пустое")
 	}
@@ -133,6 +142,9 @@ func NewClient(slot string, provider config.Provider) (*Client, error) {
 	}
 	ocfg := openai.DefaultConfig(provider.APIKey)
 	ocfg.BaseURL = provider.BaseURL
+	if httpClient != nil {
+		ocfg.HTTPClient = httpClient
+	}
 	return &Client{
 		slot:        slot,
 		provider:    provider,
@@ -179,6 +191,11 @@ type Pool struct {
 // для него вернёт ErrSlotNotConfigured. Слот с заданным base_url обязан
 // иметь model_id: перед созданием пула выполните config.AutoDetectProviders
 // (SPEC_v3.md §3), иначе NewPool вернёт ошибку.
+//
+// shortcut: клиенты пула создаются через NewClient (стандартный http.Client
+// без SSRFChecker): base_url пула — данные конфигурации, а не тела HTTP-запроса.
+// Base_url из запроса защищён SSRF в /api/ai/models и /api/ai/test (Шаг 24a).
+// Расширять SSRF на пул стоит, если источник config.json станет недоверенным.
 func NewPool(cfg *config.Config) (*Pool, error) {
 	if cfg == nil {
 		return nil, errors.New("ai: NewPool: конфигурация не передана (nil)")

@@ -277,6 +277,18 @@ func runDesktop(opts *options, web embed.FS) error {
 	// маршруты /api/* наследуют X-SF-Token и Host/Origin.
 	server.NewSplitViewAPI(mgr).Register(uiMux)
 
+	// Шаг 24a: SEO API (slug страниц, мета-теги, детектор остатков домена
+	// донора) и API настроек ИИ-слотов (base_url/api_key/model_id, список
+	// моделей, проверка соединения со счётчиком токенов; api_key маскируется
+	// в ответах). Регистрация до APIServer.Start: маршруты /api/* наследуют
+	// X-SF-Token и Host/Origin.
+	server.NewSEOAPI(mgr).Register(uiMux)
+	if cfgPath, resolveErr := config.ResolvePath(opts.configPath); resolveErr != nil {
+		fmt.Fprintf(os.Stderr, "siteforge: API настроек ИИ отключён (путь к конфигурации недоступен): %v\n", resolveErr)
+	} else {
+		server.NewAISettingsAPI(cfgPath).Register(uiMux)
+	}
+
 	// Шаг 20b: preview-сервер (:8788) и передача его сессионных параметров
 	// редактору. До появления эндпоинта выбора проектов (вехи 2–3) корнем
 	// превью служит пустой каталог в каталоге данных: iframe показывает
