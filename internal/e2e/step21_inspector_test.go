@@ -87,6 +87,17 @@ const step21HTML = `<!doctype html>
 </html>
 `
 
+// step21DonorHTML — донорская фикстура (read-only корень /__sf-donor/,
+// Шаг 23a): минимальная страница без ссылок на ассеты — донорский кадр
+// вкладки Split-View загружается без 404 (приёмка «0 ответов >= 400»);
+// подключается через preview.SetDonorDir в стенде Шага 21c.
+const step21DonorHTML = `<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><title>Донор</title></head>
+<body style="font-family:sans-serif;margin:0;padding:16px">Донор</body>
+</html>
+`
+
 // seedStep21Project создаёт проект с рабочей фикстурой Шага 21: index.html
 // с блоками, dom_map.json, facts.json (неподтверждённый факт sf-blk-001 и
 // подтверждённый sf-blk-002 — предупреждением быть не обязан), assets.json
@@ -120,6 +131,7 @@ func seedStep21Project(t *testing.T, m *storage.Manager, projectID string) {
 			filepath.Join(storage.DirWorking, "index.html"):                            []byte(step21HTML),
 			filepath.Join(storage.DirWorking, "assets", "css", "custom_overrides.css"): []byte("/* правки инспектора */\n"),
 			filepath.Join(storage.DirWorking, "assets", "img", "donor.png"):            pngBuf.Bytes(),
+			filepath.Join(storage.DirDonor, "index.html"):                              []byte(step21DonorHTML),
 		}
 		for rel, data := range files {
 			if err := tx.WriteFile(rel, data, 0o644); err != nil {
@@ -230,6 +242,10 @@ func TestStep21InspectorDiffPreview(t *testing.T) {
 	// и GET /audit) — WizardAPI обязателен, иначе приёмка «0 ответов >= 400»
 	// упала бы на 404. Профиль/реестры фикстуры пусты — оба GET отвечают 200.
 	server.NewWizardAPI(m, runner, pool).Register(mux)
+	// Шаг 23c: стенд передаёт project в preview-config, web/app.js инициализирует
+	// Split-View (GET /splitview) — SplitViewAPI обязателен, иначе приёмка
+	// «0 ответов >= 400» упала бы на 404.
+	server.NewSplitViewAPI(m).Register(mux)
 
 	// GET /api/preview-config — зеркало cmd/siteforge.registerPreviewConfig +
 	// поле "project" (Шаг 21b: web/app.js берёт previewConfig.project для
@@ -281,6 +297,11 @@ func TestStep21InspectorDiffPreview(t *testing.T) {
 	preview, err := server.NewPreviewServer("127.0.0.1:0", filepath.Join(m.ProjectDir(projectID), storage.DirWorking), baseURL)
 	if err != nil {
 		t.Fatalf("NewPreviewServer: %v", err)
+	}
+	// Шаг 23c: донорский корень /__sf-donor/ (донорский кадр вкладки Split-View);
+	// фикстура донора сеется в seedStep21Project.
+	if err := preview.SetDonorDir(filepath.Join(m.ProjectDir(projectID), storage.DirDonor)); err != nil {
+		t.Fatalf("SetDonorDir: %v", err)
 	}
 	if err := preview.Start(); err != nil {
 		t.Fatalf("PreviewServer.Start: %v", err)

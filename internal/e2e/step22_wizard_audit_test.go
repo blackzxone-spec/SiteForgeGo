@@ -86,6 +86,17 @@ const step22HTML = `<!doctype html>
 // step22MD — .md-профиль школы для загрузки через #wiz-md-input.
 const step22MD = "# Школа «Точка Роста»\nСлоган: учим уверенно\n## Курсы\n- Математика\n## Педагоги\n- Анна Петровна\n## Контакты\n- +7 555 000-00-00\n"
 
+// step22DonorHTML — донорская фикстура (read-only корень /__sf-donor/,
+// Шаг 23a): минимальная страница без ссылок на ассеты — донорский кадр
+// вкладки Split-View загружается без 404 (приёмка «0 ответов >= 400»);
+// подключается через preview.SetDonorDir в стенде Шага 22c.
+const step22DonorHTML = `<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><title>Донор</title></head>
+<body style="font-family:sans-serif;margin:0;padding:16px">Донор</body>
+</html>
+`
+
 // encodeStep22PNG кодирует валидный PNG заданного размера (фикстура и
 // 1-клик замена фото).
 func encodeStep22PNG(t *testing.T, w, h int) []byte {
@@ -127,6 +138,7 @@ func seedStep22Project(t *testing.T, m *storage.Manager, projectID string) {
 		files := map[string][]byte{
 			filepath.Join(storage.DirWorking, "index.html"):           []byte(step22HTML),
 			filepath.Join(storage.DirWorking, "assets/img/donor.png"): encodeStep22PNG(t, 2, 2),
+			filepath.Join(storage.DirDonor, "index.html"):             []byte(step22DonorHTML),
 		}
 		for rel, data := range files {
 			if err := tx.WriteFile(rel, data, 0o644); err != nil {
@@ -241,6 +253,10 @@ func TestStep22WizardAudit(t *testing.T) {
 	server.NewJobsAPI(runner).Register(mux)
 	server.NewInspectorAPI(m, editor).Register(mux)
 	server.NewWizardAPI(m, runner, pool).Register(mux)
+	// Шаг 23c: стенд передаёт project в preview-config, web/app.js инициализирует
+	// Split-View (GET /splitview) — SplitViewAPI обязателен, иначе приёмка
+	// «0 ответов >= 400» упала бы на 404.
+	server.NewSplitViewAPI(m).Register(mux)
 
 	// GET /api/preview-config — зеркало cmd/siteforge.registerPreviewConfig +
 	// поле "project" (мастер и панель аудита получают проект из него).
@@ -288,6 +304,11 @@ func TestStep22WizardAudit(t *testing.T) {
 	preview, err := server.NewPreviewServer("127.0.0.1:0", filepath.Join(m.ProjectDir(projectID), storage.DirWorking), baseURL)
 	if err != nil {
 		t.Fatalf("NewPreviewServer: %v", err)
+	}
+	// Шаг 23c: донорский корень /__sf-donor/ (донорский кадр вкладки Split-View);
+	// фикстура донора сеется в seedStep22Project.
+	if err := preview.SetDonorDir(filepath.Join(m.ProjectDir(projectID), storage.DirDonor)); err != nil {
+		t.Fatalf("SetDonorDir: %v", err)
 	}
 	if err := preview.Start(); err != nil {
 		t.Fatalf("PreviewServer.Start: %v", err)
