@@ -46,6 +46,7 @@ type deployBuildRequest struct {
 type deployBuildResponse struct {
 	OutDir   string               `json:"out_dir"`
 	Draft    bool                 `json:"draft"`
+	ZipPath  string               `json:"zip_path"`
 	Blockers []deploy.GateBlocker `json:"blockers"`
 }
 
@@ -118,7 +119,7 @@ func (a *DeployAPI) handleBuild(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, deployBuildResponse{OutDir: res.OutDir, Draft: res.Draft, Blockers: res.Report.Blockers})
+	writeJSON(w, deployBuildResponse{OutDir: res.OutDir, Draft: res.Draft, ZipPath: res.ZipPath, Blockers: res.Report.Blockers})
 }
 
 func (a *DeployAPI) handleSSHDeploy(w http.ResponseWriter, r *http.Request) {

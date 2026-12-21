@@ -214,6 +214,10 @@ func TestDeployGate_BlocksFormViolations(t *testing.T) {
 			var joined string
 			for _, b := range blockersOf(rep, CatForms) {
 				joined += b.Reason + "\n"
+				// 32b: у forms-блокеров непустой идентифицирующий фрагмент.
+				if b.Fragment == "" {
+					t.Errorf("forms-блокер без фрагмента: %+v", b)
+				}
 			}
 			if !strings.Contains(joined, tc.want) {
 				t.Errorf("в причинах форм нет %q: %s", tc.want, joined)

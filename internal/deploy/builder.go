@@ -64,9 +64,10 @@ type BuildOptions struct {
 
 // BuildResult — результат сборки.
 type BuildResult struct {
-	OutDir string
-	Draft  bool
-	Report GateReport
+	OutDir  string
+	Draft   bool
+	Report  GateReport
+	ZipPath string // ZIP-архив сборки рядом с каталогом (Шаг 27, wiring 32b)
 }
 
 // normalizeDomain — канонический домен: срез схемы/пути, нижний регистр,
@@ -202,7 +203,12 @@ func BuildProduction(projectDir string, opts BuildOptions) (BuildResult, error) 
 	if err := writeSitemapRobots(outDir, domain, draft); err != nil {
 		return BuildResult{}, err
 	}
-	return BuildResult{OutDir: outDir, Draft: draft, Report: rep}, nil
+	// ZIP-экспорт (Шаг 27; wiring 32b): архив рядом с каталогом сборки.
+	zipPath := filepath.Join(projectDir, storage.DirExports, "site.zip")
+	if err := ExportZIP(outDir, zipPath, ExportOptions{Draft: draft}); err != nil {
+		return BuildResult{}, fmt.Errorf("deploy: ZIP-экспорт: %w", err)
+	}
+	return BuildResult{OutDir: outDir, Draft: draft, Report: rep, ZipPath: zipPath}, nil
 }
 
 // trimIndex — index.html/htm в корень каталога → «» (только точное совпадение

@@ -668,8 +668,32 @@ func scanForms(root *html.Node, fileRel string, add func(GateBlocker)) {
 	walk(root)
 }
 
-func checkForm(form *html.Node, fileRel string, add func(GateBlocker)) {
+// formFragment — идентифицирующие атрибуты <form> как фрагмент блокера (32b):
+// раньше у forms-блокеров fragment был пуст.
+func formFragment(form *html.Node) string {
+	var parts []string
+	for _, name := range []string{"id", "class", "data-form", "action", "method"} {
+		if v := strings.TrimSpace(attrVal(form, name)); v != "" {
+			parts = append(parts, name+"="+v)
+		}
+	}
+	frag := strings.Join(parts, " ")
+	if r := []rune(frag); len(r) > fragmentRunes {
+		return string(r[:fragmentRunes]) + "…"
+	}
+	return frag
+}
+
+func checkForm(form *html.Node, fileRel string, addOrig func(GateBlocker)) {
 	bid := nearestBlockID(form)
+	// 32b: все формы-блокеры получают идентифицирующий фрагмент <form>.
+	frag := formFragment(form)
+	add := func(b GateBlocker) {
+		if b.Fragment == "" {
+			b.Fragment = frag
+		}
+		addOrig(b)
+	}
 	// shortcut: контролы, ассоциированные через form="id" снаружи <form>, не
 	// учитываются; патчер (internal/patcher/forms.go) вставляет все контролы
 	// внутрь формы, поэтому association-обход вне модели угроз этого пайплайна.

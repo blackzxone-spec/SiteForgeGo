@@ -70,6 +70,24 @@ func TestBuildProduction_DraftFlag(t *testing.T) {
 	if !strings.Contains(string(robots), "Disallow: /") {
 		t.Error("черновик: robots.txt не запрещает индексацию")
 	}
+	// 32b: ZIP-экспорт подключён к сборке (Шаг 27): архив существует и содержит сборку.
+	if res.ZipPath == "" {
+		t.Fatal("ZipPath пуст")
+	}
+	zr, zErr := zip.OpenReader(res.ZipPath)
+	if zErr != nil {
+		t.Fatalf("zip.OpenReader(%s): %v", res.ZipPath, zErr)
+	}
+	defer zr.Close()
+	found := false
+	for _, f := range zr.File {
+		if f.Name == "index.html" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("в ZIP-архиве нет index.html")
+	}
 }
 
 // (b) продакшн-сборка чистого проекта: оверрайды и sf-blk целы, форм-контракт цел.
