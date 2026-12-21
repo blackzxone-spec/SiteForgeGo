@@ -17,6 +17,13 @@
  *     event.source === previewIframe.contentWindow, event.data.nonce ===
  *     sessionNonce и тип из белого списка; эталонная валидация на Go —
  *     internal/server/preview_inject.go (PreviewMessage/ValidatePreviewMessage).
+ *   - Шага 23a (SF_TEST_STATE, редактор → iframe): приём команд тестирования
+ *     состояний sf-runtime.js ТОЛЬКО при event.origin === editor-origin
+ *     (data-sf-parent-origin), event.source === parent, event.data.nonce ===
+ *     sessionNonce и точном наборе ключей {type, nonce, state}; state — строго
+ *     "burger" | "tabs" | "modal" | "reset". Ответ — window.parent.postMessage
+ *     {type:"SF_STATE_RESULT", nonce, state, found, active} с тем же
+ *     targetOrigin = editor-origin (НИКАКОГО "*").
  *
  * Подсветка: рамка outline на найденном блоке (визуальная метка типа элемента
  * и панель инспектора — задача Шага 20b, web/).
@@ -90,6 +97,96 @@
     e.stopPropagation();
     send('SF_SELECT', blockIdOf(el));
   }, true);
+
+  /* --- SF_TEST_STATE (Шаг 23a): команды редактора на состояния sf-runtime.js ---
+   * Селекторы зеркалируют web/assets/sf-runtime.js: [data-sf-burger] →
+   * [data-sf-menu]/aria-controls; [data-sf-tab] + [data-sf-tabpanel];
+   * [data-sf-modal-open] + [data-sf-modal]. Состояние проверяется по классам
+   * sf-open/sf-active, которые выставляет сам runtime после клика. */
+  function findPanel(attr, id) {
+    var list = document.querySelectorAll('[' + attr + ']');
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].getAttribute(attr) === id) return list[i];
+    }
+    return null;
+  }
+
+  function burgerState() {
+    var btn = document.querySelector('[data-sf-burger]');
+    if (!btn) return { found: false, active: false };
+    btn.click();
+    var ref = btn.getAttribute('data-sf-menu-target') || btn.getAttribute('aria-controls');
+    var menu = (ref && ref.charAt(0) === '#' ? document.getElementById(ref.slice(1)) : null) ||
+      document.querySelector('[data-sf-menu]');
+    return { found: true, active: !!(menu && menu.classList.contains('sf-open')) };
+  }
+
+  function tabsState() {
+    var tab = document.querySelector('[data-sf-tab]');
+    if (!tab) return { found: false, active: false };
+    tab.click();
+    var panel = findPanel('data-sf-tabpanel', tab.getAttribute('data-sf-tab'));
+    return { found: true, active: !!(panel && panel.classList.contains('sf-active')) };
+  }
+
+  function modalState() {
+    var opener = document.querySelector('[data-sf-modal-open]');
+    if (!opener) return { found: false, active: false };
+    opener.click();
+    var id = opener.getAttribute('data-sf-modal-open');
+    var modals = document.querySelectorAll('[data-sf-modal]');
+    for (var i = 0; i < modals.length; i++) {
+      if (modals[i].id === id) {
+        return { found: true, active: modals[i].classList.contains('sf-open') };
+      }
+    }
+    return { found: true, active: false };
+  }
+
+  function resetState() {
+    // Escape закрывает модалки через sf-runtime; остальное состояние
+    // (бургер/панели/аккордеоны) сбрасывается напрямую по классам runtime.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    var open = document.querySelectorAll('.sf-open');
+    for (var i = 0; i < open.length; i++) open[i].classList.remove('sf-open');
+    var toggles = document.querySelectorAll('[aria-expanded]');
+    for (var j = 0; j < toggles.length; j++) toggles[j].setAttribute('aria-expanded', 'false');
+    // Табы: sf-active снимается с панелей, aria-selected — с кнопок (иначе
+    // после reset следующий прогон стартует с загрязнённого состояния).
+    var panels = document.querySelectorAll('[data-sf-tabpanel].sf-active');
+    for (var k = 0; k < panels.length; k++) panels[k].classList.remove('sf-active');
+    var tabs = document.querySelectorAll('[data-sf-tab]');
+    for (var m = 0; m < tabs.length; m++) tabs[m].setAttribute('aria-selected', 'false');
+    return { found: true, active: false };
+  }
+
+  window.addEventListener('message', function (e) {
+    // Приём команды ТОЛЬКО от окна редактора: точное совпадение origin и
+    // source === parent (посторонний фрейм/вкладка команду не получит).
+    if (e.origin !== parentOrigin || e.source !== parent) return;
+    var d = e.data;
+    if (!d || typeof d !== 'object') return;
+    // Точный набор ключей {type, nonce, state}: лишние/пропущенные — отброс.
+    var keys = Object.keys(d);
+    if (keys.length !== 3) return;
+    if (d.type !== 'SF_TEST_STATE') return;
+    if (d.nonce !== nonce) return;
+    // Явное сравнение, а не поиск в объекте: ключи прототипа ("toString",
+    // "constructor") не должны проходить белый список состояний.
+    if (d.state !== 'burger' && d.state !== 'tabs' && d.state !== 'modal' && d.state !== 'reset') return;
+    var res;
+    if (d.state === 'burger') res = burgerState();
+    else if (d.state === 'tabs') res = tabsState();
+    else if (d.state === 'modal') res = modalState();
+    else res = resetState();
+    try {
+      parent.postMessage(
+        { type: 'SF_STATE_RESULT', nonce: nonce, state: d.state, found: res.found, active: res.active },
+        parentOrigin);
+    } catch (err) {
+      // Родительское окно недоступно — ответ просто не доставляется.
+    }
+  });
 
   send('SF_VIEWPORT_READY');
 })();

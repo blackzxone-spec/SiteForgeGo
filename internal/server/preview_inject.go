@@ -42,6 +42,14 @@ const (
 	MsgSFHover = "SF_HOVER"
 	// MsgSFViewportReady — инспектор в iframe готов к работе.
 	MsgSFViewportReady = "SF_VIEWPORT_READY"
+	// MsgSFTestState — команда редактора iframe'у протестировать состояние
+	// sf-runtime.js (Шаг 23a): payload строго {type, nonce, state}, state —
+	// "burger" | "tabs" | "modal" | "reset"; принимает инжектор ТОЛЬКО при
+	// event.origin === editor-origin и event.source === parent.
+	MsgSFTestState = "SF_TEST_STATE"
+	// MsgSFStateResult — ответ инжектора редактору (Шаг 23a): payload
+	// {type, nonce, state, found, active}; targetOrigin — editor-origin.
+	MsgSFStateResult = "SF_STATE_RESULT"
 )
 
 // blockIDPattern — формат идентификатора блока: только sf-blk-NNN (3+ цифры,

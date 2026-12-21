@@ -202,6 +202,28 @@ func runServer(opts *options, web embed.FS) error {
 // Шаги 18–19): хранится в каталоге данных рядом с projects/.
 const jobStateFile = "job_state.json"
 
+// donorRootForPreview возвращает каталог donor/ первого инициализированного
+// проекта с непустым donor/ (или ""): до появления эндпоинта выбора
+// проектов preview-сервер использует его как read-only корень /__sf-donor/.
+func donorRootForPreview(baseDir string) string {
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		donor := filepath.Join(baseDir, e.Name(), storage.DirDonor)
+		files, err := os.ReadDir(donor)
+		if err != nil || len(files) == 0 {
+			continue
+		}
+		return donor
+	}
+	return ""
+}
+
 // runDesktop — десктопный режим: API-сервер на cfg.ui_addr (сессионный
 // токен, проверки Host/Origin, встроенный фронтенд), preview-сервер на
 // cfg.preview_addr (:8788) и окно в системном браузере с изолированным
@@ -250,6 +272,11 @@ func runDesktop(opts *options, web embed.FS) error {
 	// ломается; без активного проекта маршруты отвечают 404.
 	server.NewWizardAPI(mgr, runner, aiPool).Register(uiMux)
 
+	// Шаг 23a: Split-View API — конфигурация сравнения «ДО / ПОСЛЕ» и запуск
+	// визуальной регрессии (internal/analyzer). Регистрация до APIServer.Start:
+	// маршруты /api/* наследуют X-SF-Token и Host/Origin.
+	server.NewSplitViewAPI(mgr).Register(uiMux)
+
 	// Шаг 20b: preview-сервер (:8788) и передача его сессионных параметров
 	// редактору. До появления эндпоинта выбора проектов (вехи 2–3) корнем
 	// превью служит пустой каталог в каталоге данных: iframe показывает
@@ -261,6 +288,14 @@ func runDesktop(opts *options, web embed.FS) error {
 	previewSrv, err := server.NewPreviewServer(cfg.PreviewAddr, previewRoot, "http://"+cfg.UIAddr)
 	if err != nil {
 		return fmt.Errorf("desktop: preview-сервер: %w", err)
+	}
+	// Шаг 23a: read-only корень донора /__sf-donor/ — до появления эндпоинта
+	// выбора проектов берётся первый проект с непустым donor/ (иначе маршрут
+	// отдаёт 404 и Split-View работает только с рабочей копией).
+	if donor := donorRootForPreview(mgr.BaseDir); donor != "" {
+		if err := previewSrv.SetDonorDir(donor); err != nil {
+			return fmt.Errorf("desktop: каталог донора: %w", err)
+		}
 	}
 	if err := previewSrv.Start(); err != nil {
 		return fmt.Errorf("desktop: preview-сервер на %s: %w", cfg.PreviewAddr, err)

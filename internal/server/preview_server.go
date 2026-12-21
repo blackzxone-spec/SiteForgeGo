@@ -8,8 +8,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
+
+// DonorPath — префикс зарезервированного read-only маршрута донора
+// (Шаг 23a): отдаётся из каталога donor/ проекта (SetDonorDir) без инжекции
+// /__sf-injector.js; если donor-корень не задан — 404.
+const DonorPath = "/__sf-donor"
 
 // PreviewServer — превью клонированного сайта (127.0.0.1:8788): отдаёт
 // ТОЛЬКО статические файлы каталога working/ текущего проекта и навязывает
@@ -24,6 +30,7 @@ import (
 type PreviewServer struct {
 	addr         string
 	root         string
+	donorDir     string
 	apiOrigin    string
 	sessionNonce string
 	httpSrv      *http.Server
@@ -56,6 +63,25 @@ func NewPreviewServer(addr, workingDir, apiOrigin string) (*PreviewServer, error
 // входящих postMessage-сообщений из preview-iframe.
 func (s *PreviewServer) SessionNonce() string { return s.sessionNonce }
 
+// SetDonorDir задаёт read-only корень донора (каталог donor/ проекта,
+// Шаг 23a): файлы доступны по маршруту DonorPath без инжекции инспектора.
+// Пустая строка отключает маршрут (404). Вызывать до Start.
+func (s *PreviewServer) SetDonorDir(dir string) error {
+	if dir == "" {
+		s.donorDir = ""
+		return nil
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("server: каталог донора %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("server: каталог донора %s не является каталогом", dir)
+	}
+	s.donorDir = dir
+	return nil
+}
+
 // Addr возвращает фактический адрес слушателя (после Start).
 func (s *PreviewServer) Addr() string {
 	if s.actualAddr != "" {
@@ -82,6 +108,26 @@ func (s *PreviewServer) Handler() http.Handler {
 		if r.URL.Path == InjectorPath {
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			w.Write(injectorScript)
+			return
+		}
+		// Маршрут донора (Шаг 23a): строго read-only статика каталога donor/,
+		// БЕЗ инжекции инспектора; path traversal исключён http.Dir (нормализация
+		// и отказ на ".."), Cache-Control: no-store и CSP как у превью.
+		if r.URL.Path == DonorPath || strings.HasPrefix(r.URL.Path, DonorPath+"/") {
+			if s.donorDir == "" {
+				http.NotFound(w, r)
+				return
+			}
+			if r.URL.Path == DonorPath {
+				http.Redirect(w, r, DonorPath+"/", http.StatusMovedPermanently)
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.Error(w, "метод не поддерживается", http.StatusMethodNotAllowed)
+				return
+			}
+			donor := http.FileServer(http.Dir(s.donorDir))
+			http.StripPrefix(DonorPath+"/", donor).ServeHTTP(w, r)
 			return
 		}
 		if !isInjectablePreviewPath(r.URL.Path) || r.Method != http.MethodGet {
