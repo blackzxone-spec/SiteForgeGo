@@ -7,7 +7,7 @@ LDFLAGS  = -s -w
 # CGO_ENABLED=0 применяется только к сборке статических бинарников;
 # цель test использует CGO по умолчанию (детектор гонок требует cgo).
 
-.PHONY: all build test vet fmt install install-user package clean
+.PHONY: all build test vet fmt install install-user package deb clean
 
 PKGVER ?= 1.0.0
 PREFIX ?= /usr/local
@@ -61,6 +61,10 @@ package:
 	@cp PKGBUILD .pkgbuild/
 	@cd .pkgbuild && makepkg -f --noconfirm
 	@echo "package: $$(ls .pkgbuild/*.pkg.tar.zst 2>/dev/null)"
+
+## deb: .deb-пакет Ubuntu/Debian (scripts/build-deb.sh, артефакт в .debbuild/)
+deb:
+	@scripts/build-deb.sh $(PKGVER)
 
 ## clean: артефакты сборки
 clean:

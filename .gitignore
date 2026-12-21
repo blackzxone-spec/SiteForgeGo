@@ -24,5 +24,7 @@ _old_archives/
 # Кэш инструментов
 /vendor/
 
-# Артефакты упаковки (make package / makepkg)
+# Артефакты упаковки (make package / makepkg / make deb)
 .pkgbuild/
+.debbuild/
+*.deb
