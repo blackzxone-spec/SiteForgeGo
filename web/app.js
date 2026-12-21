@@ -154,6 +154,15 @@ async function initPreviewBridge() {
       reloadPreview: reloadPreviewIframe,
     });
   }
+  // Шаг 28c: панель деплоя (сборка с Deploy Gate, SSH-деплой, откат) получает
+  // тот же контракт init; при пустом проекте — нейтральный статус и ноль
+  // запросов к /api/projects/... (стенды 19–27).
+  if (window.SFDeployPanel) {
+    window.SFDeployPanel.init({
+      apiFetch,
+      project: projectFromCfg,
+    });
+  }
   window.SFPreviewBridge.attachPreviewBridge({
     iframe: previewIframe,
     nonce: cfg.nonce,

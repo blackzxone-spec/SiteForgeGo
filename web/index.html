@@ -105,7 +105,11 @@
         <div id="seo-root"></div>
       </div>
       <div class="tab-panel" id="panel-deploy" role="tabpanel" hidden>
-        Деплой — проверка Deploy Gate и публикация появятся на Шагах 26–28.
+        <!-- Шаг 28c: панель деплоя (web/js/deploy_panel.js): продакшн-сборка
+             с Deploy Gate, SSH-деплой релизов и откат. DOM строится скриптом
+             через DOM API, содержимое — только textContent; секреты не
+             логируются и не сохраняются. -->
+        <div id="deploy-root"></div>
       </div>
       <div class="tab-panel" id="panel-splitview" role="tabpanel" hidden>
         <!-- Шаг 23b: Split-View «ДО / ПОСЛЕ» (web/js/split_view.js): два
@@ -139,6 +143,7 @@
   <script src="/js/audit_panel.js"></script>
   <script src="/js/split_view.js"></script>
   <script src="/js/seo_settings.js"></script>
+  <script src="/js/deploy_panel.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -436,6 +436,12 @@ body {
   display: none;
 }
 
+/* Шаг 28c: секция блокеров Gate панели деплоя скрывается атрибутом hidden
+   (display:grid у .insp-block перебивает UA-стиль [hidden]). */
+.insp-block[hidden] {
+  display: none;
+}
+
 .insp-warnings {
   margin: 0;
   padding: 0 0 0 18px;
