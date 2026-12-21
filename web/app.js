@@ -131,6 +131,18 @@ async function initPreviewBridge() {
       reloadPreview: reloadPreviewIframe,
     });
   }
+  // Шаг 23b: Split-View «ДО / ПОСЛЕ» получает тот же контракт плюс
+  // previewOrigin и сессионный nonce для iframe и postMessage
+  // (SF_TEST_STATE/SF_STATE_RESULT); при пустом проекте — нейтральный
+  // статус и никаких запросов к /api/projects/... (стенды 19–22).
+  if (window.SFSplitView) {
+    window.SFSplitView.init({
+      apiFetch,
+      project: projectFromCfg,
+      origin: cfg.origin,
+      nonce: cfg.nonce,
+    });
+  }
   window.SFPreviewBridge.attachPreviewBridge({
     iframe: previewIframe,
     nonce: cfg.nonce,

@@ -16,6 +16,11 @@
 //      SF_VIEWPORT_READY — ровно {type, nonce} и без blockId.
 // Любое несовпадение — молчаливый отказ. Входящие строки в DOM выводятся
 // только через textContent (innerHTML запрещён).
+//
+// Шаг 23b: parseStateResult — строгий разбор ответа инжектора SF_STATE_RESULT
+// ({type, nonce, state, found, active}) для вкладки Split-View; проверки
+// origin/source/nonce выполняет web/js/split_view.js (свой слушатель с
+// привязкой к working-iframe).
 
 (() => {
   const BLOCK_RE = /^sf-blk-[0-9]{3,}$/;
@@ -42,6 +47,33 @@
     return { type: data.type, nonce: data.nonce, blockId: data.blockId };
   }
 
+  const STATE_TYPES = new Set(["burger", "tabs", "modal", "reset"]);
+
+  // parseStateResult — строгий разбор ответа инжектора SF_STATE_RESULT
+  // (контракт Шага 23a): ровно ключи {type, nonce, state, found, active};
+  // state — белый список burger|tabs|modal|reset; found/active — булевы.
+  // Любое несовпадение — null (молчаливый отказ, без исключений).
+  function parseStateResult(data) {
+    if (data === null || typeof data !== "object" || Array.isArray(data)) {
+      return null;
+    }
+    if (data.type !== "SF_STATE_RESULT") return null;
+    if (typeof data.nonce !== "string" || data.nonce === "") return null;
+    const keys = Object.keys(data);
+    if (keys.length !== 5 || !("state" in data) || !("found" in data) || !("active" in data)) {
+      return null;
+    }
+    if (typeof data.state !== "string" || !STATE_TYPES.has(data.state)) return null;
+    if (typeof data.found !== "boolean" || typeof data.active !== "boolean") return null;
+    return {
+      type: data.type,
+      nonce: data.nonce,
+      state: data.state,
+      found: data.found,
+      active: data.active,
+    };
+  }
+
   // attachPreviewBridge подключает приём сообщений от единственного
   // preview-iframe. nonce и origin выдаёт сервер защищённым эндпоинтом
   // /api/preview-config (X-SF-Token + Host/Origin). Возвращает функцию
@@ -60,5 +92,5 @@
     return () => window.removeEventListener("message", handler);
   }
 
-  window.SFPreviewBridge = { attachPreviewBridge, parsePreviewMessage, BLOCK_RE };
+  window.SFPreviewBridge = { attachPreviewBridge, parsePreviewMessage, parseStateResult, BLOCK_RE };
 })();

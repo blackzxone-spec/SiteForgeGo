@@ -65,6 +65,7 @@
         <button type="button" class="tab" data-tab="facts" role="tab">Факты и Ассеты</button>
         <button type="button" class="tab" data-tab="seo" role="tab">SEO и URL</button>
         <button type="button" class="tab" data-tab="deploy" role="tab">Деплой</button>
+        <button type="button" class="tab" data-tab="splitview" role="tab">ДО / ПОСЛЕ</button>
       </div>
       <div class="tab-panel active" id="panel-inspector" role="tabpanel">
         <p class="inspector-note">
@@ -102,6 +103,14 @@
       <div class="tab-panel" id="panel-deploy" role="tabpanel" hidden>
         Деплой — проверка Deploy Gate и публикация появятся на Шагах 26–28.
       </div>
+      <div class="tab-panel" id="panel-splitview" role="tabpanel" hidden>
+        <!-- Шаг 23b: Split-View «ДО / ПОСЛЕ» (web/js/split_view.js): два
+             синхронных iframe (донор /__sf-donor/ без скриптов и рабочая
+             копия), переключатель ширин 1440/768/390, кнопки состояний
+             sf-runtime и результаты визуальной регрессии. DOM строится
+             скриптом через DOM API, содержимое — только textContent. -->
+        <div id="splitview-root"></div>
+      </div>
     </aside>
   </main>
 
@@ -124,6 +133,7 @@
   <script src="/js/inspector.js"></script>
   <script src="/js/school_wizard.js"></script>
   <script src="/js/audit_panel.js"></script>
+  <script src="/js/split_view.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

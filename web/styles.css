@@ -565,3 +565,35 @@ body {
   max-width: 100%;
   min-width: 0;
 }
+
+/* --- Шаг 23b: Split-View «ДО / ПОСЛЕ» (web/js/split_view.js): два кадра
+       в ряд; ширина задаётся синхронно переключателем 1440/768/390. --- */
+.splitview-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.splitview-widths {
+  margin: 8px 0;
+}
+.splitview-frames {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  overflow-x: auto;
+}
+.splitview-frames iframe {
+  border: 1px solid var(--border);
+  background: #fff;
+  height: 420px;
+  flex: 0 0 auto;
+}
+.splitview-warning {
+  color: var(--warn);
+  margin: 8px 0;
+}
+.splitview-diff-results p {
+  margin: 4px 0;
+}

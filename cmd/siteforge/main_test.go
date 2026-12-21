@@ -565,3 +565,32 @@ func TestWebFSStep22WizardAuditAssets(t *testing.T) {
 		}
 	}
 }
+
+// TestWebFSStep23SplitViewAsset — web/js/split_view.js (вкладка Split-View
+// «ДО / ПОСЛЕ», Шаг 23b) вшит //go:embed all:web и отдаётся маршрутизатором UI.
+func TestWebFSStep23SplitViewAsset(t *testing.T) {
+	mux, err := newUIMux(siteforge.WebFS, &heartbeatTracker{})
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/js/split_view.js")
+	if err != nil {
+		t.Fatalf("GET /js/split_view.js: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("чтение тела: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("статус = %d, хочу 200", resp.StatusCode)
+	}
+	for _, want := range []string{"SFSplitView", "SF_TEST_STATE", "splitview-working-frame", "visual-diff"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("в split_view.js нет %q", want)
+		}
+	}
+}
