@@ -295,6 +295,65 @@ func TestVisualDiffWidthsValidation(t *testing.T) {
 	}
 }
 
+// TestVisualDiffMissingSnapshot — регрессия 32b (прогон 32a): проект
+// HTTP-краулера без donor/ (или без working/) обязан получать понятный 409
+// вместо 502 ERR_FILE_NOT_FOUND, и съёмка не вызывается.
+func TestVisualDiffMissingSnapshot(t *testing.T) {
+	m := storage.NewManagerAt(t.TempDir())
+	shot := &splitViewShot{t: t}
+	mux := http.NewServeMux()
+	api := NewSplitViewAPI(m)
+	api.SetScreenshotter(shot)
+	api.Register(mux)
+	srv, err := NewAPIServer("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("NewAPIServer: %v", err)
+	}
+	if err := srv.Start(srv.Handler(mux)); err != nil {
+		t.Fatalf("APIServer.Start: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		srv.Shutdown(ctx)
+	})
+	base := "http://" + srv.Addr()
+	request := func(project, body string) *http.Response {
+		req, _ := http.NewRequest(http.MethodPost, base+"/api/projects/"+project+"/visual-diff", strings.NewReader(body))
+		req.Header.Set("X-SF-Token", srv.Token())
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("запрос: %v", err)
+		}
+		return resp
+	}
+
+	// Краулер-проект: working/ есть, donor/ нет.
+	seedSplitViewProject(t, m, "crawler-proj", false)
+	resp := request("crawler-proj", `{"widths":[1440]}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("краулер-проект: статус %d, ожидалось 409", resp.StatusCode)
+	}
+	if shot.calls != 0 {
+		t.Errorf("съёмка вызвана %d раз(а) при отсутствии снапшота", shot.calls)
+	}
+
+	// Проект без рабочей копии (donor/ есть).
+	if _, err := m.Init("empty-proj", "Пустой", "https://donor.invalid/"); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(m.ProjectDir("empty-proj"), storage.DirDonor, "index.html"), []byte(splitViewHTML), 0o644); err != nil {
+		t.Fatalf("write donor: %v", err)
+	}
+	resp = request("empty-proj", `{"widths":[1440]}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("пустой проект: статус %d, ожидалось 409", resp.StatusCode)
+	}
+}
+
 func TestVisualDiffNoBrowser(t *testing.T) {
 	// Дефолтный rod-путь без браузера: 503. SITEFORGE_BROWSER указывает на
 	// несуществующий файл — FindBrowser гарантированно ошибка.

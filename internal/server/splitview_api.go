@@ -237,8 +237,21 @@ func (a *SplitViewAPI) handleVisualDiff(w http.ResponseWriter, r *http.Request) 
 		maxPct = *req.MaxDiffPercent
 	}
 
-	donorURL := fileURL(filepath.Join(a.mgr.ProjectDir(project), storage.DirDonor, "index.html"))
-	workingURL := fileURL(filepath.Join(a.mgr.ProjectDir(project), storage.DirWorking, "index.html"))
+	// Fail-closed без 502: проекты HTTP-краулера не имеют donor/ — снапшот
+	// донора и рабочая копия обязаны существовать до съёмки (32b, прогон 32a).
+	donorFile := filepath.Join(a.mgr.ProjectDir(project), storage.DirDonor, "index.html")
+	workingFile := filepath.Join(a.mgr.ProjectDir(project), storage.DirWorking, "index.html")
+	if _, err := os.Stat(donorFile); err != nil {
+		writeJSONError(w, http.StatusConflict,
+			"splitview: донорский снапшот отсутствует (donor/index.html) — проект собран HTTP-краулером без донорского каталога, визуальная регрессия недоступна")
+		return
+	}
+	if _, err := os.Stat(workingFile); err != nil {
+		writeJSONError(w, http.StatusConflict, "splitview: рабочая копия отсутствует (working/index.html) — сайт не захвачен")
+		return
+	}
+	donorURL := fileURL(donorFile)
+	workingURL := fileURL(workingFile)
 	shot := a.screenshotter()
 
 	resp := visualDiffResponse{Project: project, MaxDiffPercent: maxPct, Passed: true}
