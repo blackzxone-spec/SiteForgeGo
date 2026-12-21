@@ -105,11 +105,7 @@ func BuildProduction(projectDir string, opts BuildOptions) (BuildResult, error) 
 	}
 	draft := rep.Blocked
 	if draft && !opts.AllowDraft {
-		reasons := make([]string, 0, len(rep.Blockers))
-		for _, b := range rep.Blockers {
-			reasons = append(reasons, b.Category+": "+b.Reason)
-		}
-		return BuildResult{}, fmt.Errorf("deploy: Gate заблокирован (%d блокеров): %s", len(rep.Blockers), strings.Join(reasons, "; "))
+		return BuildResult{}, &GateBlockedError{Report: rep}
 	}
 
 	outDir := opts.OutDir

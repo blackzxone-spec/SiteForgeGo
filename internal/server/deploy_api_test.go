@@ -6,8 +6,11 @@ package server
 // и 502 на недостижимый хост.
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -55,6 +58,41 @@ func TestDeployAPI_BuildValidation(t *testing.T) {
 	w = postDeploy(t, mux, "/api/projects/proj1/deploy/build", `{`)
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("битый JSON: код %d, ждали 400", w.Code)
+	}
+}
+
+// TestDeployAPI_BuildBlockedStructured — регрессия 32b: блокировка Gate
+// отдаёт структурированный 400 (короткий error + counts + список блокеров),
+// а не склеенную строку из всех причин.
+func TestDeployAPI_BuildBlockedStructured(t *testing.T) {
+	mux, m := newDeployTestMux(t)
+	if err := os.MkdirAll(filepath.Join(m.ProjectDir("proj1"), "working"), 0o755); err != nil {
+		t.Fatalf("mkdir working: %v", err)
+	}
+	body := []byte(`<!DOCTYPE html><html><body><a href="https://vk.com/donor">ВК</a></body></html>`)
+	if err := os.WriteFile(filepath.Join(m.ProjectDir("proj1"), "working", "index.html"), body, 0o644); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	w := postDeploy(t, mux, "/api/projects/proj1/deploy/build", `{"domain":"ok.ru"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("код %d, ждали 400: %s", w.Code, w.Body.String())
+	}
+	if w.Body.Len() > 4000 {
+		t.Errorf("ответ раздут: %d байт", w.Body.Len())
+	}
+	var resp struct {
+		Error    string           `json:"error"`
+		Counts   map[string]int   `json:"counts"`
+		Blockers []map[string]any `json:"blockers"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+	if !strings.Contains(resp.Error, "Gate заблокирован") {
+		t.Errorf("error: %q", resp.Error)
+	}
+	if len(resp.Blockers) == 0 || resp.Counts["links"] == 0 {
+		t.Errorf("структура: %+v", resp)
 	}
 }
 

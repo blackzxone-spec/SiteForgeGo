@@ -93,6 +93,15 @@ type GateReport struct {
 	Pages    int            `json:"pages"`
 }
 
+// GateBlockedError — структурированный отчёт о блокировке сборки (32b):
+// Error() — короткий итог для UI/API, Report — полные Counts и список блокеров
+// (вместо склеенной строки из всех причин, раздувавшей ответ до сотен КБ).
+type GateBlockedError struct{ Report GateReport }
+
+func (e *GateBlockedError) Error() string {
+	return fmt.Sprintf("deploy: Gate заблокирован (%d блокеров)", len(e.Report.Blockers))
+}
+
 // RunDeployGate выполняет полный аудит проекта каталога projectDir.
 // Ошибка возвращается только при недоступности входных данных (нет
 // project.json, битый JSON, нечитаемые файлы); найденные нарушения — это

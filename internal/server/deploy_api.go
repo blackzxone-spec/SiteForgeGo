@@ -8,6 +8,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 
@@ -102,6 +103,18 @@ func (a *DeployAPI) handleBuild(w http.ResponseWriter, r *http.Request) {
 		Gate:       req.Gate,
 	})
 	if err != nil {
+		var blocked *deploy.GateBlockedError
+		if errors.As(err, &blocked) {
+			// Структурированный отчёт вместо склеенной строки всех причин (32b).
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error":    blocked.Error(),
+				"counts":   blocked.Report.Counts,
+				"blockers": blocked.Report.Blockers,
+			})
+			return
+		}
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}

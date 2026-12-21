@@ -237,7 +237,9 @@
       return;
     }
     if (!result.ok) {
-      renderBlockers(null);
+      // 400 сборки при блокировке Gate: текст сервера + структурированный
+      // список блокеров в ответе (контракт 32b; renderBlockers скроет список при null).
+      renderBlockers(result.data && Array.isArray(result.data.blockers) ? result.data.blockers : null);
       reportError(result, "Сборка не выполнена");
       return;
     }

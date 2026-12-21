@@ -6,6 +6,7 @@ package deploy
 import (
 	"archive/zip"
 	"encoding/xml"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,17 @@ func TestBuildProduction_DraftFlag(t *testing.T) {
 	_, err := BuildProduction(proj, BuildOptions{Domain: "school.example.ru"})
 	if err == nil || !strings.Contains(err.Error(), "Gate заблокирован") {
 		t.Fatalf("ожидали ошибку «Gate заблокирован», получили: %v", err)
+	}
+	// 32b: структурированный отчёт вместо склеенной строки всех причин.
+	var blocked *GateBlockedError
+	if !errors.As(err, &blocked) {
+		t.Fatalf("ошибка не GateBlockedError: %T", err)
+	}
+	if len(blocked.Report.Blockers) == 0 {
+		t.Errorf("отчёт без блокеров: %+v", blocked.Report)
+	}
+	if len(blocked.Error()) > 100 {
+		t.Errorf("длина ошибки %d > 100 (склеенная строка?): %q", len(blocked.Error()), blocked.Error())
 	}
 
 	res, err := BuildProduction(proj, BuildOptions{Domain: "school.example.ru", AllowDraft: true})
