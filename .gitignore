@@ -28,3 +28,6 @@ _old_archives/
 .pkgbuild/
 .debbuild/
 *.deb
+
+# Артефакты стресс-теста Шага 32: сырые дампы сайтов — только в /tmp/siteforge-step32-*/
+step32-work/
