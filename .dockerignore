@@ -1,0 +1,16 @@
+# .dockerignore — минимальный контекст сборки (Шаг 29c):
+# не тянуть в образ VCS, артефакты упаковки, архивы, дампы, документацию
+# и тестовые данные (go build их не требует).
+.git
+dist/
+.pkgbuild/
+.debbuild/
+_old_archives/
+mockups/
+ui_specs/
+sdlc_stages/
+steps/
+testdata/
+*.zip
+*.har
+*.md
