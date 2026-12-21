@@ -262,6 +262,35 @@ func TestDeployGate_BlocksBrandResidue(t *testing.T) {
 	}
 }
 
+// TestDeployGate_BrandServiceNameNotTokenized — регрессия 32b (прогон 32a):
+// служебное имя проекта («Шаг 32a: …») не должно порождать бренд-токен «шаг»
+// и ложные блокеры; домен донора при этом по-прежнему детектируется.
+func TestDeployGate_BrandServiceNameNotTokenized(t *testing.T) {
+	files := cleanFiles()
+	files["project.json"] = `{"id":"test","name":"Шаг 32a: donor-school.ru","source_url":"https://donor-school.ru/index.html","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","rev":1}`
+	files["working/index.html"] = `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Прогон</title></head><body>
+<p>Сделай шаг к знаниям, пиши на donor-school.ru</p>
+</body></html>`
+	rep, err := RunDeployGate(writeProject(t, files), GateOptions{})
+	if err != nil {
+		t.Fatalf("ошибка: %v", err)
+	}
+	for _, b := range blockersOf(rep, CatBrand) {
+		if strings.Contains(strings.ToLower(b.Reason), "шаг") {
+			t.Errorf("служебное слово «шаг» попало в бренд-токены: %+v", b)
+		}
+	}
+	foundDomain := false
+	for _, b := range blockersOf(rep, CatBrand) {
+		if strings.Contains(b.Reason, "donor-school.ru") {
+			foundDomain = true
+		}
+	}
+	if !foundDomain {
+		t.Errorf("остаток домена донора не детектирован: %+v", blockersOf(rep, CatBrand))
+	}
+}
+
 // Устойчивость: битый JSON/HTML и отсутствие каталогов не вызывают паник.
 func TestDeployGate_NoPanicsOnBrokenInput(t *testing.T) {
 	t.Run("битый facts.json", func(t *testing.T) {

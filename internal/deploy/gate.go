@@ -381,6 +381,15 @@ func hostBanned(host string, banned []string) bool {
 
 // buildTokens собирает токены Brand Scan: домен донора (+ апекс),
 // дополнительные хосты донора и токены бренда (из opts либо из имени проекта).
+// brandServiceStop — служебные маркеры в имени проекта («Шаг 32a: …», тестовые
+// прогоны): не являются брендом и дают ложные блокеры Brand Scan (32b).
+// Явные BrandTokens (GateOptions) перекрывают список — фильтр не применяется.
+var brandServiceStop = map[string]bool{
+	"шаг": true, "step": true, "stage": true, "фаза": true, "phase": true,
+	"тест": true, "test": true, "демо": true, "demo": true,
+	"прогон": true, "run": true, "черновик": true, "draft": true,
+}
+
 func buildTokens(donorHost string, opts GateOptions, projectName string) []string {
 	seen := map[string]bool{}
 	var tokens []string
@@ -407,7 +416,7 @@ func buildTokens(donorHost string, opts GateOptions, projectName string) []strin
 		for _, w := range strings.FieldsFunc(strings.ToLower(projectName), func(r rune) bool {
 			return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 		}) {
-			if utf8.RuneCountInString(w) >= nameWordMin {
+			if utf8.RuneCountInString(w) >= nameWordMin && !brandServiceStop[w] {
 				add(w)
 			}
 		}
