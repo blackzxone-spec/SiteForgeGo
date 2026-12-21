@@ -246,6 +246,7 @@ func TestStep21InspectorDiffPreview(t *testing.T) {
 	// Split-View (GET /splitview) — SplitViewAPI обязателен, иначе приёмка
 	// «0 ответов >= 400» упала бы на 404.
 	server.NewSplitViewAPI(m).Register(mux)
+	server.NewSEOAPI(m).Register(mux)
 
 	// GET /api/preview-config — зеркало cmd/siteforge.registerPreviewConfig +
 	// поле "project" (Шаг 21b: web/app.js берёт previewConfig.project для

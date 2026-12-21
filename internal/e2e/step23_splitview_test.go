@@ -182,6 +182,7 @@ func TestStep23SplitView(t *testing.T) {
 	server.NewJobsAPI(runner).Register(mux)
 	server.NewWizardAPI(m, runner, pool).Register(mux)
 	server.NewSplitViewAPI(m).Register(mux)
+	server.NewSEOAPI(m).Register(mux)
 
 	// GET /api/preview-config — зеркало cmd/siteforge.registerPreviewConfig +
 	// поле "project" (Split-View получает проект, previewOrigin и nonce из него).
