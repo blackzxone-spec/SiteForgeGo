@@ -7,7 +7,10 @@ LDFLAGS  = -s -w
 # CGO_ENABLED=0 применяется только к сборке статических бинарников;
 # цель test использует CGO по умолчанию (детектор гонок требует cgo).
 
-.PHONY: all build test vet fmt install-user clean
+.PHONY: all build test vet fmt install install-user package clean
+
+PKGVER ?= 1.0.0
+PREFIX ?= /usr/local
 
 all: build
 
@@ -37,11 +40,27 @@ vet:
 fmt:
 	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt: не отформатированы файлы:"; echo "$$out"; exit 1; fi; echo "gofmt: ok"
 
+## install: системная установка в $(PREFIX)/bin (поддерживает DESTDIR;
+## install-user — пользовательский вариант в ~/.local/bin)
+install: build
+	install -d "$(DESTDIR)$(PREFIX)/bin"
+	install -m 755 dist/siteforge "$(DESTDIR)$(PREFIX)/bin/siteforge"
+	install -m 755 dist/formd "$(DESTDIR)$(PREFIX)/bin/formd"
+
 ## install-user: установка в ~/.local/bin
 install-user: build
 	install -d $(HOME)/.local/bin
 	install -m 755 dist/siteforge $(HOME)/.local/bin/siteforge
 	install -m 755 dist/formd $(HOME)/.local/bin/formd
+
+## package: Arch-пакет (.pkg.tar.zst) через makepkg: tarball из git HEAD
+## (дерево должно быть закоммичено) + PKGBUILD из корня; артефакты в .pkgbuild/
+package:
+	@rm -rf .pkgbuild && mkdir -p .pkgbuild
+	@git archive --format=tar.gz --prefix="siteforge-$(PKGVER)/" -o ".pkgbuild/siteforge-$(PKGVER).tar.gz" HEAD
+	@cp PKGBUILD .pkgbuild/
+	@cd .pkgbuild && makepkg -f --noconfirm
+	@echo "package: $$(ls .pkgbuild/*.pkg.tar.zst 2>/dev/null)"
 
 ## clean: артефакты сборки
 clean:
