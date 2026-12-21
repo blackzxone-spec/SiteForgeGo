@@ -256,6 +256,9 @@ func workingFilesWithExt(projDir string, exts ...string) ([]string, error) {
 		if d.IsDir() {
 			return nil
 		}
+		if !d.Type().IsRegular() {
+			return nil // симлинки/специальные файлы не сканируются
+		}
 		for _, ext := range exts {
 			if strings.ToLower(filepath.Ext(p)) == ext {
 				rel, rErr := filepath.Rel(projDir, p)
