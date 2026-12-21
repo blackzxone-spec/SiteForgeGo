@@ -184,16 +184,6 @@ func SEOSlugFromPath(p string) string {
 	return slug
 }
 
-// LocalFileFor возвращает путь проекта рабочей копии для слага страницы:
-// корень → «working/index.html», прочие → «working/<slug>.html».
-func LocalFileFor(slug string) string {
-	name := slug + ".html"
-	if slug == "index" {
-		name = "index.html"
-	}
-	return strings.Join([]string{storage.DirWorking, name}, "/")
-}
-
 // UniqueSlug устраняет коллизию сЛАГОВ суффиксом -2/-3/... (детерминированно,
 // в порядке обхода). used содержит уже занятые сЛАГИ.
 func UniqueSlug(slug string, used map[string]bool) string {

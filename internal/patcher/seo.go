@@ -30,7 +30,6 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
-	"siteforge/internal/scraper"
 	"siteforge/internal/storage"
 )
 
@@ -668,7 +667,7 @@ func ApplySEO(mgr *storage.Manager, projectID string, baseRev int, edits []SEOPa
 				if seenSlug[newSlug] {
 					return nil, fmt.Errorf("%w: slug %q назначен нескольким страницам запроса", ErrSEOSlugCollision, newSlug)
 				}
-				targetRel := scraper.LocalFileFor(newSlug)
+				targetRel := storage.LocalFileFor(newSlug)
 				if _, fErr := os.Stat(filepath.Join(projDir, targetRel)); fErr == nil {
 					return nil, fmt.Errorf("%w: файл %s уже существует", ErrSEOSlugCollision, targetRel)
 				}

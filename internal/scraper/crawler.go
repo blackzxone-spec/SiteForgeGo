@@ -395,7 +395,7 @@ func (c *Crawler) build(ctx context.Context, phase *discoverPhase) (*CrawlResult
 	usedSlugs := map[string]bool{}
 	if homeKey != "" {
 		usedSlugs["index"] = true
-		localFiles[homeKey] = LocalFileFor("index")
+		localFiles[homeKey] = storage.LocalFileFor("index")
 	}
 	for _, key := range phase.order {
 		if key == homeKey {
@@ -406,7 +406,7 @@ func (c *Crawler) build(ctx context.Context, phase *discoverPhase) (*CrawlResult
 			return nil, fmt.Errorf("scraper: некорректный захваченный URL %q: %w", key, err)
 		}
 		slug := UniqueSlug(SEOSlugFromPath(u.Path), usedSlugs)
-		localFiles[key] = LocalFileFor(slug)
+		localFiles[key] = storage.LocalFileFor(slug)
 	}
 
 	result := &CrawlResult{Warnings: phase.warnings}

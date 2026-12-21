@@ -297,10 +297,10 @@ func TestUniqueSlugAndLocalFile(t *testing.T) {
 	if got := UniqueSlug("about", used); got != "about-3" {
 		t.Errorf("третья коллизия: %q, ожидалось about-3", got)
 	}
-	if got := LocalFileFor("index"); got != "working/index.html" {
+	if got := storage.LocalFileFor("index"); got != "working/index.html" {
 		t.Errorf("LocalFileFor(index) = %q", got)
 	}
-	if got := LocalFileFor("about-2"); got != "working/about-2.html" {
+	if got := storage.LocalFileFor("about-2"); got != "working/about-2.html" {
 		t.Errorf("LocalFileFor(about-2) = %q", got)
 	}
 }

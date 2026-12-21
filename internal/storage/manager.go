@@ -508,3 +508,14 @@ func copyDir(src, dst string) error {
 		return WriteAtomic(target, data, info.Mode().Perm())
 	})
 }
+
+// LocalFileFor возвращает путь проекта рабочей копии для слага страницы:
+// корень → «working/index.html», прочие → «working/<slug>.html».
+// Хелпер общий для scraper и patcher; лежит в storage, чтобы не было цикла импортов.
+func LocalFileFor(slug string) string {
+	name := slug + ".html"
+	if slug == "index" {
+		name = "index.html"
+	}
+	return strings.Join([]string{DirWorking, name}, "/")
+}
