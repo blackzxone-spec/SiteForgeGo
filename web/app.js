@@ -143,6 +143,17 @@ async function initPreviewBridge() {
       nonce: cfg.nonce,
     });
   }
+  // Шаг 24b: SEO-редактор и настройки слотов ИИ получают тот же контракт
+  // (apiFetch + project + reloadPreview); при пустом проекте — нейтральный
+  // статус и ноль запросов к /api/projects/...; глобальные /api/ai/...
+  // вызываются только по явному действию пользователя (стенды 19–23).
+  if (window.SFSeoSettings) {
+    window.SFSeoSettings.init({
+      apiFetch,
+      project: projectFromCfg,
+      reloadPreview: reloadPreviewIframe,
+    });
+  }
   window.SFPreviewBridge.attachPreviewBridge({
     iframe: previewIframe,
     nonce: cfg.nonce,

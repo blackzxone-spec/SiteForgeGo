@@ -594,3 +594,48 @@ func TestWebFSStep23SplitViewAsset(t *testing.T) {
 		}
 	}
 }
+
+// TestWebFSStep24SeoSettingsAsset — web/js/seo_settings.js (вкладка «SEO и URL»:
+// редактор slug/мета-тегов, детектор утечек донора и настройки слотов ИИ,
+// Шаг 24b) вшит //go:embed all:web, отдаётся маршрутизатором UI и подключён
+// в index.html.
+func TestWebFSStep24SeoSettingsAsset(t *testing.T) {
+	mux, err := newUIMux(siteforge.WebFS, &heartbeatTracker{})
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/js/seo_settings.js")
+	if err != nil {
+		t.Fatalf("GET /js/seo_settings.js: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("чтение тела: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("статус = %d, хочу 200", resp.StatusCode)
+	}
+	for _, want := range []string{"SFSeoSettings", "seo-root", "/api/ai/settings", "donor_leaks"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("в seo_settings.js нет %q", want)
+		}
+	}
+
+	// index.html обязан подключать модуль вкладки SEO/ИИ.
+	indexResp, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatalf("GET /: %v", err)
+	}
+	indexBody, err := io.ReadAll(indexResp.Body)
+	indexResp.Body.Close()
+	if err != nil {
+		t.Fatalf("чтение index.html: %v", err)
+	}
+	if !strings.Contains(string(indexBody), "/js/seo_settings.js") {
+		t.Error("в index.html нет подключения /js/seo_settings.js")
+	}
+}

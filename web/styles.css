@@ -597,3 +597,27 @@ body {
 .splitview-diff-results p {
   margin: 4px 0;
 }
+
+/* --- Шаг 24b: вкладка «SEO и URL» (web/js/seo_settings.js): карточки
+       страниц и слотов ИИ в панели 360px. --- */
+.seo-page {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  margin: 8px 0;
+}
+.seo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0;
+  color: var(--text-muted);
+  font-size: 0.9em;
+}
+.seo-leak {
+  color: var(--warn);
+  margin: 4px 0;
+}
+.seo-ai-slots {
+  margin: 8px 0;
+}

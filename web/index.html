@@ -98,7 +98,11 @@
         <div id="audit-root"></div>
       </div>
       <div class="tab-panel" id="panel-seo" role="tabpanel" hidden>
-        SEO и URL — редактор slug/title/description появится на Шаге 24.
+        <!-- Шаг 24b: SEO/URL-редактор (web/js/seo_settings.js): slug и
+             мета-теги страниц, детектор остатков домена донора и панель
+             настроек слотов ИИ. DOM строится скриптом через DOM API,
+             содержимое — только textContent. -->
+        <div id="seo-root"></div>
       </div>
       <div class="tab-panel" id="panel-deploy" role="tabpanel" hidden>
         Деплой — проверка Deploy Gate и публикация появятся на Шагах 26–28.
@@ -134,6 +138,7 @@
   <script src="/js/school_wizard.js"></script>
   <script src="/js/audit_panel.js"></script>
   <script src="/js/split_view.js"></script>
+  <script src="/js/seo_settings.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
