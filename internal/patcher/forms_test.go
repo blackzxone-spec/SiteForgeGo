@@ -322,3 +322,41 @@ func TestApplyFormsWorkingCopy(t *testing.T) {
 		t.Errorf("повторный ApplyForms должен вернуть 0 изменений, получено %d", n2)
 	}
 }
+
+// TestPatchFormsBareForm (RC-6): «голая» форма — <form> вообще без атрибутов
+// action/method: патчер привязывает action="/api/forms/submit" + method="post",
+// вставляет honeypot и оба чекбокса согласий; повторный прогон идемпотентен.
+func TestPatchFormsBareForm(t *testing.T) {
+	src := `<!DOCTYPE html><html><body>
+<form><input type="text" name="name"><button type="submit">Отправить</button></form>
+</body></html>`
+	out, changed, err := PatchFormsHTML([]byte(src), testFormsCfg())
+	if err != nil {
+		t.Fatalf("PatchFormsHTML: %v", err)
+	}
+	if !changed {
+		t.Fatal("голая форма должна быть изменена (action/method)")
+	}
+	form := firstForm(t, out)
+	if got := attrVal(form, "action"); got != formsSubmitEndpoint {
+		t.Errorf("action = %q, ожидался %q", got, formsSubmitEndpoint)
+	}
+	if got := attrVal(form, "method"); !strings.EqualFold(got, "post") {
+		t.Errorf("method = %q, ожидался post", got)
+	}
+	for _, name := range []string{formsConsentPDName, formsConsentAdsName, formsHoneypotName} {
+		if n := len(inputsByName(t, out, name)); n != 1 {
+			t.Errorf("%s: найдено %d, ожидалось 1", name, n)
+		}
+	}
+	second, changed2, err := PatchFormsHTML(out, testFormsCfg())
+	if err != nil {
+		t.Fatalf("второй прогон: %v", err)
+	}
+	if changed2 {
+		t.Error("второй прогон должен вернуть changed=false")
+	}
+	if string(second) != string(out) {
+		t.Error("второй прогон изменил байты документа")
+	}
+}

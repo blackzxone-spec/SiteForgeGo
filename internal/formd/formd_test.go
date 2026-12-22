@@ -215,6 +215,51 @@ func TestEmptyBodyRejected(t *testing.T) {
 	}
 }
 
+// TestEmptyFormObjectRejected (RC-6): formd {} — JSON-тело с пустым объектом
+// декодируется успешно, но все поля пусты: заявка отклоняется валидацией имени
+// (400, текст об имени); запись в журнал и уведомление отсутствуют.
+func TestEmptyFormObjectRejected(t *testing.T) {
+	h, j, stub := newTestHandler(t, HandlerConfig{})
+	w := postForm(t, h, `{}`, "application/json", testRemoteAddr)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("formd {}: код %d, ожидался 400: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "имя") {
+		t.Errorf("formd {}: в ответе нет указания на ошибку имени: %s", w.Body.String())
+	}
+	if apps := savedApplications(t, j); len(apps) != 0 {
+		t.Errorf("formd {}: сохранено %v, ожидалось 0 заявок", apps)
+	}
+	if stub.count() != 0 {
+		t.Errorf("formd {}: уведомлений %d, ожидалось 0", stub.count())
+	}
+}
+
+// TestBareRequestNoContentType (RC-6): «голая» заявка — POST без
+// Content-Type и multipart-отправка формы: медиатип пустой/неизвестен →
+// 415 до разбора тела; журнал и уведомления не затрагиваются.
+func TestBareRequestNoContentType(t *testing.T) {
+	h, j, stub := newTestHandler(t, HandlerConfig{})
+	req := httptest.NewRequest(http.MethodPost, "/api/forms/submit", strings.NewReader(validBody))
+	req.RemoteAddr = testRemoteAddr // Content-Type не установлен — bare-запрос
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("POST без Content-Type: код %d, ожидался 415: %s", w.Code, w.Body.String())
+	}
+	w = postForm(t, h, "--boundary--\r\n",
+		"multipart/form-data; boundary=boundary", testRemoteAddr)
+	if w.Code != http.StatusUnsupportedMediaType {
+		t.Errorf("multipart/form-data: код %d, ожидался 415: %s", w.Code, w.Body.String())
+	}
+	if apps := savedApplications(t, j); len(apps) != 0 {
+		t.Errorf("сохранено %v, ожидалось 0 заявок", apps)
+	}
+	if stub.count() != 0 {
+		t.Errorf("уведомлений %d, ожидалось 0", stub.count())
+	}
+}
+
 func TestSavedWhenExternalChannelsDown(t *testing.T) {
 	dir := t.TempDir()
 	j, err := NewJournal(dir)
