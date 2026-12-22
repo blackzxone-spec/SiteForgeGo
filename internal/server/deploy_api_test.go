@@ -7,6 +7,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -93,6 +94,86 @@ func TestDeployAPI_BuildBlockedStructured(t *testing.T) {
 	}
 	if len(resp.Blockers) == 0 || resp.Counts["links"] == 0 {
 		t.Errorf("структура: %+v", resp)
+	}
+}
+
+// TestDeployAPI_BuildBlockedAggregated — регрессия RC-1 (P1-1): большой
+// список блокеров в 400-ответе агрегируется по (category, file, reason) в
+// одну группу с count, выборкой sample_block_ids и флагом truncated;
+// полная выгрузка — ?blockers=full.
+func TestDeployAPI_BuildBlockedAggregated(t *testing.T) {
+	mux, m := newDeployTestMux(t)
+	if err := os.MkdirAll(filepath.Join(m.ProjectDir("proj1"), "working"), 0o755); err != nil {
+		t.Fatalf("mkdir working: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(m.ProjectDir("proj1"), "working", "index.html"),
+		[]byte(`<!DOCTYPE html><html lang="ru"><body><p>ok</p></body></html>`), 0o644); err != nil {
+		t.Fatalf("write index.html: %v", err)
+	}
+	// 50 неподтверждённых фактов одного kind — одна группа (category, file, reason).
+	facts := make([]map[string]any, 0, 50)
+	for i := 1; i <= 50; i++ {
+		facts = append(facts, map[string]any{
+			"id": fmt.Sprintf("sf-fact-%03d", i), "block_id": fmt.Sprintf("sf-blk-%03d", i),
+			"kind": "phone", "text": "+7 900 000-00-00", "verified": false,
+		})
+	}
+	factsJSON, err := json.Marshal(map[string]any{"facts": facts})
+	if err != nil {
+		t.Fatalf("marshal facts: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(m.ProjectDir("proj1"), storage.FileFactRegistry), factsJSON, 0o644); err != nil {
+		t.Fatalf("write facts.json: %v", err)
+	}
+
+	w := postDeploy(t, mux, "/api/projects/proj1/deploy/build", `{"domain":"ok.ru"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("код %d, ждали 400: %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Error     string           `json:"error"`
+		Counts    map[string]int   `json:"counts"`
+		Blockers  []map[string]any `json:"blockers"`
+		Truncated bool             `json:"truncated"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("JSON: %v", err)
+	}
+	if resp.Counts["facts"] != 50 {
+		t.Errorf("counts.facts = %d, ждали 50", resp.Counts["facts"])
+	}
+	if len(resp.Blockers) != 1 || !resp.Truncated {
+		t.Fatalf("ожидали 1 группу и truncated=true: %+v", resp)
+	}
+	g := resp.Blockers[0]
+	if g["count"] != float64(50) || g["category"] != "facts" || g["file"] != "facts.json" {
+		t.Errorf("группа: %+v", g)
+	}
+	ids, _ := g["sample_block_ids"].([]any)
+	if len(ids) != 5 || ids[0] != "sf-blk-001" || ids[4] != "sf-blk-005" {
+		t.Errorf("sample_block_ids: %v", ids)
+	}
+	if aggBytes := w.Body.Len(); aggBytes > 2000 {
+		t.Errorf("агрегированный ответ раздут: %d байт", aggBytes)
+	}
+
+	// ?blockers=full — полная выгрузка: 50 блокеров без сжатия.
+	wFull := postDeploy(t, mux, "/api/projects/proj1/deploy/build?blockers=full", `{"domain":"ok.ru"}`)
+	if wFull.Code != http.StatusBadRequest {
+		t.Fatalf("full: код %d, ждали 400", wFull.Code)
+	}
+	var respFull struct {
+		Blockers  []map[string]any `json:"blockers"`
+		Truncated bool             `json:"truncated"`
+	}
+	if err := json.Unmarshal(wFull.Body.Bytes(), &respFull); err != nil {
+		t.Fatalf("JSON full: %v", err)
+	}
+	if len(respFull.Blockers) != 50 || respFull.Truncated {
+		t.Errorf("full: %d блокеров, truncated=%v", len(respFull.Blockers), respFull.Truncated)
+	}
+	if wFull.Body.Len() <= w.Body.Len() {
+		t.Errorf("полная выгрузка не больше агрегированной: %d против %d", wFull.Body.Len(), w.Body.Len())
 	}
 }
 

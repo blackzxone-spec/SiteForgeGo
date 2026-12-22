@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -477,5 +478,41 @@ func TestDeployGate_BannedHostInCssJs(t *testing.T) {
 		if strings.Contains(b.Reason, "devvk") {
 			t.Errorf("ложное срабатывание на devvk.com: %+v", b)
 		}
+	}
+}
+
+// Тест агрегации блокеров (P1-1, RC-1): группировка по (category, file,
+// reason), потолок sample ID, дедупликация ID и флаг truncated.
+func TestAggregateGateBlockers(t *testing.T) {
+	groups, truncated := AggregateGateBlockers(nil)
+	if len(groups) != 0 || truncated {
+		t.Errorf("пустой список: %+v, truncated=%v", groups, truncated)
+	}
+	blockers := []GateBlocker{
+		{Category: CatFacts, File: "facts.json", Reason: "r", BlockID: "sf-blk-001", Fragment: "f1"},
+		{Category: CatFacts, File: "facts.json", Reason: "r", BlockID: "sf-blk-002", Fragment: "f2"},
+		{Category: CatFacts, File: "facts.json", Reason: "r", BlockID: "sf-blk-001", Fragment: "f3"}, // дубль ID
+		{Category: CatLinks, File: "working/index.html", Reason: "r2"},
+	}
+	groups, truncated = AggregateGateBlockers(blockers)
+	if len(groups) != 2 || !truncated {
+		t.Fatalf("ожидали 2 группы и truncated=true: %+v %v", groups, truncated)
+	}
+	g := groups[0]
+	if g.Count != 3 || g.SampleFragment != "f1" {
+		t.Errorf("группа 1: %+v", g)
+	}
+	if len(g.SampleBlockIDs) != 2 || g.SampleBlockIDs[0] != "sf-blk-001" || g.SampleBlockIDs[1] != "sf-blk-002" {
+		t.Errorf("sample ID (дубликаты отсеиваются): %v", g.SampleBlockIDs)
+	}
+	// Потолок выборки: 7 уникальных ID → 5 в sample, truncated=true.
+	var many []GateBlocker
+	for i := 1; i <= 7; i++ {
+		many = append(many, GateBlocker{Category: CatFacts, File: "facts.json", Reason: "r",
+			BlockID: fmt.Sprintf("sf-blk-%03d", i)})
+	}
+	groups, truncated = AggregateGateBlockers(many)
+	if len(groups) != 1 || !truncated || len(groups[0].SampleBlockIDs) != 5 {
+		t.Fatalf("потолок выборки: %+v truncated=%v", groups, truncated)
 	}
 }

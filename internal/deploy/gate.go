@@ -102,6 +102,64 @@ func (e *GateBlockedError) Error() string {
 	return fmt.Sprintf("deploy: Gate заблокирован (%d блокеров)", len(e.Report.Blockers))
 }
 
+// blockerSampleLimit — потолок числа sample ID блока в агрегированной группе
+// (P1-1): полная выгрузка — ?blockers=full.
+const blockerSampleLimit = 5
+
+// GateBlockerAggregate — агрегированная группа блокеров Deploy Gate для
+// 400-ответа deploy/build (P1-1): блокеры с одинаковыми (category, file,
+// reason) слиты в одну группу с числом вхождений, выборкой ID блоков
+// (до blockerSampleLimit) и примерным фрагментом.
+type GateBlockerAggregate struct {
+	Category       string   `json:"category"`
+	File           string   `json:"file"`
+	Reason         string   `json:"reason"`
+	Count          int      `json:"count"`
+	SampleBlockIDs []string `json:"sample_block_ids,omitempty"`
+	SampleFragment string   `json:"sample_fragment,omitempty"`
+}
+
+// AggregateGateBlockers сливает блокеры в группы по (category, file, reason),
+// сохраняя порядок первого появления. Второй результат — признак того, что
+// список неполон: дубликаты слиты либо ID блоков обрезаны до выборки
+// (полный список доступен через ?blockers=full).
+func AggregateGateBlockers(blockers []GateBlocker) ([]GateBlockerAggregate, bool) {
+	truncated := false
+	order := make([]string, 0, len(blockers))
+	groups := make(map[string]*GateBlockerAggregate, len(blockers))
+	seenIDs := make(map[string]map[string]bool, len(blockers))
+	for _, b := range blockers {
+		key := b.Category + "\x00" + b.File + "\x00" + b.Reason
+		g, ok := groups[key]
+		if !ok {
+			g = &GateBlockerAggregate{Category: b.Category, File: b.File, Reason: b.Reason}
+			groups[key] = g
+			seenIDs[key] = map[string]bool{}
+			order = append(order, key)
+		}
+		g.Count++
+		if b.BlockID != "" && !seenIDs[key][b.BlockID] {
+			seenIDs[key][b.BlockID] = true
+			if len(g.SampleBlockIDs) < blockerSampleLimit {
+				g.SampleBlockIDs = append(g.SampleBlockIDs, b.BlockID)
+			} else {
+				truncated = true
+			}
+		}
+		if g.SampleFragment == "" {
+			g.SampleFragment = b.Fragment
+		}
+	}
+	out := make([]GateBlockerAggregate, 0, len(order))
+	for _, key := range order {
+		out = append(out, *groups[key])
+	}
+	if len(blockers) > len(out) {
+		truncated = true
+	}
+	return out, truncated
+}
+
 // RunDeployGate выполняет полный аудит проекта каталога projectDir.
 // Ошибка возвращается только при недоступности входных данных (нет
 // project.json, битый JSON, нечитаемые файлы); найденные нарушения — это

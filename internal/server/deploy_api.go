@@ -106,14 +106,24 @@ func (a *DeployAPI) handleBuild(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var blocked *deploy.GateBlockedError
 		if errors.As(err, &blocked) {
-			// Структурированный отчёт вместо склеенной строки всех причин (32b).
+			// Структурированный отчёт вместо склеенной строки всех причин (32b);
+			// по умолчанию — агрегированная выгрузка по (category, file, reason)
+			// (P1-1), полная — ?blockers=full.
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"error":    blocked.Error(),
-				"counts":   blocked.Report.Counts,
-				"blockers": blocked.Report.Blockers,
-			})
+			payload := map[string]any{
+				"error":  blocked.Error(),
+				"counts": blocked.Report.Counts,
+			}
+			if r.URL.Query().Get("blockers") == "full" {
+				payload["blockers"] = blocked.Report.Blockers
+				payload["truncated"] = false
+			} else {
+				groups, truncated := deploy.AggregateGateBlockers(blocked.Report.Blockers)
+				payload["blockers"] = groups
+				payload["truncated"] = truncated
+			}
+			_ = json.NewEncoder(w).Encode(payload)
 			return
 		}
 		writeJSONError(w, http.StatusBadRequest, err.Error())
