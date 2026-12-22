@@ -185,6 +185,9 @@ func TestDeployGate_BlocksFormViolations(t *testing.T) {
 		{"чужой action", func(s string) string {
 			return strings.Replace(s, `action="/api/forms/submit"`, `action="/api/old-send"`, 1)
 		}, "/api/forms/submit"},
+		{"голая форма без action", func(s string) string {
+			return strings.Replace(s, ` action="/api/forms/submit"`, "", 1)
+		}, `action формы ""`},
 		{"method get", func(s string) string {
 			return strings.Replace(s, `method="post"`, `method="get"`, 1)
 		}, "post"},

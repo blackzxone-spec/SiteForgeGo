@@ -196,6 +196,25 @@ func TestContentTypeAndBodyLimit(t *testing.T) {
 	}
 }
 
+// TestEmptyBodyRejected — пустое тело заявки (RC-6): JSON без тела — ошибка
+// декодирования (EOF → 400), form-urlencoded без полей — ошибка валидации
+// (пустое имя → 400); в обоих случаях запись в журнал и уведомление отсутствуют.
+func TestEmptyBodyRejected(t *testing.T) {
+	h, j, stub := newTestHandler(t, HandlerConfig{})
+	if w := postForm(t, h, "", "application/json", testRemoteAddr); w.Code != http.StatusBadRequest {
+		t.Errorf("пустое JSON-тело: код %d, ожидался 400: %s", w.Code, w.Body.String())
+	}
+	if w := postForm(t, h, "", "application/x-www-form-urlencoded", testRemoteAddr); w.Code != http.StatusBadRequest {
+		t.Errorf("пустое form-urlencoded тело: код %d, ожидался 400: %s", w.Code, w.Body.String())
+	}
+	if apps := savedApplications(t, j); len(apps) != 0 {
+		t.Errorf("сохранено %v, ожидалось 0 заявок", apps)
+	}
+	if stub.count() != 0 {
+		t.Errorf("уведомлений %d, ожидалось 0", stub.count())
+	}
+}
+
 func TestSavedWhenExternalChannelsDown(t *testing.T) {
 	dir := t.TempDir()
 	j, err := NewJournal(dir)

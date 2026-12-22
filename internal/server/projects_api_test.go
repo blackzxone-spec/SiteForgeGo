@@ -9,6 +9,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -157,5 +158,75 @@ func TestProjectsAPI_JobCapture(t *testing.T) {
 	// ещё выполнялась — контракт параллельного отклонения).
 	if w := postProjectsJSON(t, mux, "/api/projects/proj1/jobs/capture", `{"url":"https://donor2.invalid/"}`); w.Code != http.StatusAccepted && w.Code != http.StatusConflict {
 		t.Errorf("повторный запуск: код %d, ждали 202/409: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestProjectsAPI_JobCaptureParallel409 — детерминированная проверка 409 при
+// параллельном запуске захвата (RC-6): функция захвата блокируется до release,
+// поэтому первая задача гарантированно остаётся running и второй запуск
+// детерминированно наталкивается на конфликт (гонка планировщика исключена).
+func TestProjectsAPI_JobCaptureParallel409(t *testing.T) {
+	m := storage.NewManagerAt(t.TempDir())
+	runner, err := jobs.NewRunner(t.TempDir() + "/job_state.json")
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	release := make(chan struct{})
+	started := make(chan struct{}, 2)
+	capture := func(ctx context.Context, target, outDir string) ([]string, int, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return nil, 0, errors.New("тест: захват освобождён")
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		}
+	}
+	mux := http.NewServeMux()
+	NewProjectsAPI(m, runner, capture).Register(mux)
+	if _, err := m.Init("proj1", "Тест 409", "https://donor.invalid/"); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	// Первый запуск: 202 + job_id; захват стартовал и заблокирован на release.
+	w := postProjectsJSON(t, mux, "/api/projects/proj1/jobs/capture", "")
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("первый запуск: код %d, ждали 202: %s", w.Code, w.Body.String())
+	}
+	var sub struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &sub); err != nil || sub.JobID == "" {
+		t.Fatalf("ответ запуска: %s (%v)", w.Body.String(), err)
+	}
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("захват не стартовал за 10s")
+	}
+
+	// Параллельный запуск того же типа: детерминированные 409 с id занявшей задачи.
+	w = postProjectsJSON(t, mux, "/api/projects/proj1/jobs/capture", "")
+	if w.Code != http.StatusConflict {
+		t.Fatalf("параллельный запуск: код %d, ждали 409: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "захват уже выполняется") {
+		t.Errorf("тело 409 без указания занявшей задачи: %s", w.Body.String())
+	}
+
+	// Освобождение: первая задача терминальна — новый запуск снова проходит.
+	close(release)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if j, ok := runner.Get(sub.JobID); ok && j.Status != jobs.StatusRunning {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if j, ok := runner.Get(sub.JobID); !ok || j.Status == jobs.StatusRunning {
+		t.Fatalf("первая задача не завершилась после release: %+v", j)
+	}
+	if w := postProjectsJSON(t, mux, "/api/projects/proj1/jobs/capture", ""); w.Code != http.StatusAccepted {
+		t.Errorf("запуск после завершения: код %d, ждали 202: %s", w.Code, w.Body.String())
 	}
 }
