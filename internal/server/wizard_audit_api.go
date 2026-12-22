@@ -49,6 +49,7 @@ import (
 	"unicode/utf8"
 
 	"siteforge/internal/ai"
+	"siteforge/internal/deploy"
 	"siteforge/internal/jobs"
 	"siteforge/internal/storage"
 )
@@ -101,6 +102,29 @@ type wizardProfile struct {
 // toSchoolProfile сжимает профиль до глоссария обезличивателя internal/ai.
 func (p wizardProfile) toSchoolProfile() ai.SchoolProfile {
 	return ai.SchoolProfile{Name: p.Name, Courses: p.Courses, Teachers: p.Teachers, Contacts: p.Contacts}
+}
+
+// sweepGlossary сжимает профиль до заменяющих значений бренд-свипа
+// internal/deploy: первое значение contacts с «@» — email, первое
+// «не-email» — телефон (детерминированный свип всех страниц working/).
+func (p wizardProfile) sweepGlossary() deploy.SweepGlossary {
+	g := deploy.SweepGlossary{Name: strings.TrimSpace(p.Name)}
+	for _, c := range p.Contacts {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		if strings.Contains(c, "@") {
+			if g.Email == "" {
+				g.Email = c
+			}
+			continue
+		}
+		if g.Phone == "" {
+			g.Phone = c
+		}
+	}
+	return g
 }
 
 // validate проверяет непустое название и лимиты полей/списков.
@@ -508,6 +532,19 @@ func (a *WizardAPI) handleJobAnonymize(w http.ResponseWriter, r *http.Request) {
 			}
 			sc.Log("итог: блоков %d, чанков %d, заменено %d, фактов подтверждено %d",
 				report.TotalBlocks, report.Chunks, report.AppliedBlocks, report.VerifiedFacts)
+			// Детерминированный бренд-свип всех страниц working/ (закрытие разрыва
+			// «обезличивание index-only ↔ Brand Scan всех страниц»): LLM-патч
+			// покрывает только index.html, а Brand Scan и группа ссылок Gate
+			// проверяют все страницы — остатки донора на подстраницах
+			// нейтрализуются до Deploy Gate.
+			sweep, err := deploy.SweepBrandResidue(mgr.ProjectDir(project), deploy.SweepOptions{
+				Glossary: profile.sweepGlossary(),
+			})
+			if err != nil {
+				return err
+			}
+			sc.Log("бренд-свип: страниц %d, изменено %d, замен %d",
+				sweep.Pages, sweep.ChangedFiles, sweep.Replacements)
 			return sc.Checkpoint(1, 1)
 		}}},
 	}

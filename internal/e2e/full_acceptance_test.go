@@ -180,6 +180,21 @@ func TestFullAcceptanceTochkaSchool(t *testing.T) {
 		}
 		t.Logf("обезличивание: блоков=%d чанков=%d применено=%d verified-фактов=%d",
 			rep.TotalBlocks, rep.Chunks, rep.AppliedBlocks, rep.VerifiedFacts)
+		// Детерминированный бренд-свип всех страниц working/ (продуктовый хук:
+		// задача обезличивания wizard_audit_api.go): LLM-патч покрывает только
+		// index.html, Brand Scan Gate — все страницы; остатки донора на
+		// подстраницах нейтрализуются свипом до раундов очистки шага 5.
+		sweep, err := deploy.SweepBrandResidue(projDir, deploy.SweepOptions{
+			Glossary: deploy.SweepGlossary{
+				Name:  profile.Name,
+				Email: "info@example.com",
+				Phone: "+7 (900) 000-00-00",
+			},
+		})
+		if err != nil {
+			t.Fatalf("SweepBrandResidue: %v", err)
+		}
+		t.Logf("бренд-свип: страниц=%d изменено=%d замен=%d", sweep.Pages, sweep.ChangedFiles, sweep.Replacements)
 	})
 
 	// Шаг 4 — три точечные правки (заголовок, цвет кнопки, изображение) и
@@ -375,15 +390,16 @@ func TestFullAcceptanceTochkaSchool(t *testing.T) {
 				rewritten = true
 			}
 			if !rewritten {
-				t.Fatalf("Gate заблокирован без кандидатов на перезапись: counts=%+v блокеры=%+v",
-					rep.Counts, firstBlockers(rep, 3))
+				t.Fatalf("Gate заблокирован без кандидатов на перезапись: counts=%+v блокеры=%+v brand=%+v",
+					rep.Counts, firstBlockers(rep, 3), catBlockers(rep, deploy.CatBrand, 5))
 			}
 		}
 		rep, err := deploy.RunDeployGate(projDir, deploy.GateOptions{})
 		if err != nil {
 			t.Fatalf("RunDeployGate (финал): %v", err)
 		}
-		t.Fatalf("Deploy Gate не зелёный после 5 раундов: counts=%+v", rep.Counts)
+		t.Fatalf("Deploy Gate не зелёный после 5 раундов: counts=%+v brand=%+v",
+			rep.Counts, catBlockers(rep, deploy.CatBrand, 5))
 	})
 
 	// Шаг 6 — продакшн-сборка, headless-браузер на трёх ширинах, отправка формы.
@@ -605,4 +621,19 @@ func firstBlockers(rep deploy.GateReport, n int) []deploy.GateBlocker {
 		return rep.Blockers[:n]
 	}
 	return rep.Blockers
+}
+
+// catBlockers — первые n блокеров отчёта Gate заданной категории
+// (информативный вывод CatBrand при недозелённом Gate).
+func catBlockers(rep deploy.GateReport, cat string, n int) []deploy.GateBlocker {
+	var out []deploy.GateBlocker
+	for _, b := range rep.Blockers {
+		if b.Category == cat {
+			out = append(out, b)
+			if len(out) >= n {
+				break
+			}
+		}
+	}
+	return out
 }
