@@ -237,7 +237,7 @@ func (a *InspectorAPI) blockWarnings(project, blockID, innerHTML string) []warni
 // происходит только явным применением патча (handleApply).
 func (a *InspectorAPI) handlePreview(w http.ResponseWriter, r *http.Request) {
 	if a.editor == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "AI-редактор недоступен: слот worker не настроен")
+		writeJSONError(w, http.StatusServiceUnavailable, "ИИ-редактор недоступен: не настроена модель. Откройте «SEO и URL» → «Настройки слотов ИИ», укажите адрес и API-ключ, сохраните.")
 		return
 	}
 	project := r.PathValue("project")
@@ -417,7 +417,7 @@ func (a *InspectorAPI) handleImage(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxImageRequestBytes)
 	if err := r.ParseMultipartForm(4 << 20); err != nil {
 		if strings.Contains(err.Error(), "too large") {
-			writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("тело запроса превышает лимит %d байт", maxImageRequestBytes))
+			writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("размер запроса превышает допустимый лимит (%s)", humanBytes(maxImageRequestBytes)))
 		} else {
 			writeJSONError(w, http.StatusBadRequest, "не удалось разобрать multipart-запрос: "+err.Error())
 		}
@@ -425,7 +425,7 @@ func (a *InspectorAPI) handleImage(w http.ResponseWriter, r *http.Request) {
 	}
 	baseRev, err := strconv.Atoi(strings.TrimSpace(r.FormValue("base_rev")))
 	if err != nil || baseRev < 1 {
-		writeJSONError(w, http.StatusBadRequest, "поле base_rev обязательно (целое >= 1)")
+		writeJSONError(w, http.StatusBadRequest, "поле base_rev (ревизия проекта) обязательно: целое >= 1")
 		return
 	}
 	fh, _, err := r.FormFile("file")
@@ -454,7 +454,7 @@ func (a *InspectorAPI) handleImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if written > maxImageUploadBytes {
-		writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("размер изображения %d байт превышает лимит %d", written, maxImageUploadBytes))
+		writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("размер изображения (%s) превышает допустимый лимит (%s)", humanBytes(written), humanBytes(maxImageUploadBytes)))
 		return
 	}
 
@@ -543,7 +543,13 @@ func (a *InspectorAPI) writePatcherError(w http.ResponseWriter, project string, 
 		if meta, mErr := a.mgr.ReadMeta(project); mErr == nil {
 			current = meta.Rev
 		}
-		writeJSONErrorExtra(w, http.StatusConflict, err.Error(), current)
+		// WR-01/WR-02: вместо внутреннего «патчер: конфликт ревизий base_rev» —
+		// человеческий итог с актуальной ревизией и указанием повторить действие.
+		writeJSONErrorExtra(
+			w, http.StatusConflict,
+			fmt.Sprintf("Проект уже изменён (ревизия %d). Повторите действие.", current),
+			current,
+		)
 	case errors.Is(err, patcher.ErrBlockNotFound):
 		writeJSONError(w, http.StatusNotFound, err.Error())
 	default:
@@ -585,9 +591,11 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 }
 
 // writeJSONErrorExtra пишет JSON-ошибку с дополнительным полем current_rev
-// (текущая ревизия проекта для 409 Conflict).
+// (текущая ревизия проекта для 409 Conflict). Сообщение санитизируется на
+// границе API (WR-01): служебные префиксы пакетов («патчер:», «storage:» и
+// т.п.) в UI не утекают; сами sentinel-ошибки (errors.Is) не меняются.
 func writeJSONErrorExtra(w http.ResponseWriter, status int, msg string, currentRev int) {
-	payload := map[string]any{"error": msg}
+	payload := map[string]any{"error": sanitizeUserMessage(msg)}
 	if currentRev > 0 {
 		payload["current_rev"] = currentRev
 	}

@@ -57,7 +57,9 @@ func (a *JobsAPI) handleJobGet(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	j, ok := a.runner.Get(id)
 	if !ok {
-		http.Error(w, fmt.Sprintf("задача %q не найдена", id), http.StatusNotFound)
+		// JSON-конверт (а не plain-text http.Error): клиент показывает data.error,
+		// а не фолбэк «(HTTP 404)».
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("задача %q не найдена", id))
 		return
 	}
 	writeJSON(w, j)
@@ -83,7 +85,7 @@ const snapshotEvent = "snapshot"
 func (a *JobsAPI) handleEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		http.Error(w, "server: потоковая отправка не поддерживается", http.StatusInternalServerError)
+		http.Error(w, sanitizeUserMessage("server: потоковая отправка не поддерживается"), http.StatusInternalServerError)
 		return
 	}
 	h := w.Header()
@@ -100,7 +102,7 @@ func (a *JobsAPI) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// Кадр 1: снимок текущего состояния задач.
 	snap, err := json.Marshal(map[string]any{"jobs": a.runner.Jobs()})
 	if err != nil {
-		http.Error(w, "server: не удалось сериализовать снимок состояния", http.StatusInternalServerError)
+		http.Error(w, sanitizeUserMessage("server: не удалось сериализовать снимок состояния"), http.StatusInternalServerError)
 		return
 	}
 	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", snapshotEvent, snap); err != nil {
@@ -136,7 +138,7 @@ func (a *JobsAPI) handleEvents(w http.ResponseWriter, r *http.Request) {
 func writeJSON(w http.ResponseWriter, v any) {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		http.Error(w, "server: не удалось сериализовать ответ", http.StatusInternalServerError)
+		http.Error(w, sanitizeUserMessage("server: не удалось сериализовать ответ"), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

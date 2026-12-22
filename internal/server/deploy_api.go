@@ -112,7 +112,7 @@ func (a *DeployAPI) handleBuild(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
 			payload := map[string]any{
-				"error":  blocked.Error(),
+				"error":  sanitizeUserMessage(blocked.Error()),
 				"counts": blocked.Report.Counts,
 			}
 			if r.URL.Query().Get("blockers") == "full" {

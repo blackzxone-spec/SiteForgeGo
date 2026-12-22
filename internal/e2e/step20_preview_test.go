@@ -398,8 +398,8 @@ func TestStep20PreviewBridge(t *testing.T) {
 	}
 
 	// 1. Цепочка «токен → ping → SSE» установлена: бейдж API ok.
-	waitFor(30*time.Second, "бейдж API: ok", func() bool {
-		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: ok")
+	waitFor(30*time.Second, "бейдж API: подключено", func() bool {
+		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: подключено")
 	})
 
 	// 2. iframe.src поставлен из preview-config (F2/UX-04: в HTML iframe не

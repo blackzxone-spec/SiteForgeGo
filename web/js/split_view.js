@@ -38,7 +38,7 @@
   const STATE_BUTTONS = [
     { state: "burger", label: "Бургер" },
     { state: "tabs", label: "Табы" },
-    { state: "modal", label: "Модалка" },
+    { state: "modal", label: "Модальное окно" },
     { state: "reset", label: "Сброс" },
   ];
   const DIFF_WIDTHS = [1440, 768, 390];
@@ -64,16 +64,17 @@
     root.textContent = "";
 
     const statusRow = make("div", "splitview-row");
-    el.status = make("span", "badge", "Split-View: загрузка…");
+    el.status = make("span", "badge", "Сравнение «ДО / ПОСЛЕ»: загрузка…");
     el.status.id = "splitview-status";
     statusRow.append(make("span", "", "Статус"), el.status);
     root.appendChild(statusRow);
 
     // Явное предупреждение при donor_available=false (без подмены статуса).
+    // WR-07: причина и действие, без технического пути к файлу.
     el.donorWarning = make(
       "p",
       "splitview-warning",
-      "Донор недоступен: каталог donor/ пуст — кадр «ДО» не покажет оригинал.",
+      "Донорская копия сайта недоступна: кадр «ДО» не покажет оригинал. Повторите захват сайта.",
     );
     el.donorWarning.hidden = true;
     el.donorWarning.id = "splitview-donor-warning";
@@ -127,7 +128,7 @@
 
     // Визуальная регрессия: кнопка, сводный бейдж OK/Превышен порог, таблица.
     const diffRow = make("div", "splitview-row");
-    el.diffBtn = make("button", "", "Визуальная проверка");
+    el.diffBtn = make("button", "", "Сравнить версии");
     el.diffBtn.id = "splitview-diff-btn";
     el.diffBtn.type = "button";
     el.diffBtn.addEventListener("click", () => void runVisualDiff());
@@ -176,8 +177,8 @@
     const item = STATE_BUTTONS.find((entry) => entry.state === msg.state);
     const label = item ? item.label : msg.state;
     el.stateResult.textContent =
-      `${label}: ${msg.found ? "состояние найдено" : "состояние не найдено"}, ` +
-      `${msg.active ? "активно" : "не активно"}`;
+      `${label}: ${msg.found ? "найдено" : "не найдено"}` +
+      `${msg.active ? ", активно" : ", не активно"}`;
   }
   window.addEventListener("message", onWindowMessage);
 
@@ -208,7 +209,8 @@
     el.donorFrame.src = previewOrigin + donorPath;
     el.workingFrame.src = previewOrigin + workingPath;
     applyWidth(activeWidth);
-    setStatus("Split-View: загружен", "ok");
+    // Канон имени функции (WR-15): вкладка «ДО / ПОСЛЕ», кнопка «Сравнить версии».
+    setStatus("Сравнение «ДО / ПОСЛЕ»: загружено", "ok");
   }
 
   // --- Визуальная регрессия: POST /visual-diff ------------------------------------
@@ -239,8 +241,9 @@
     }
     const data = result.data;
     const passed = data?.passed === true;
-    // Бейдж строго через textContent: OK / Превышен порог.
-    el.diffBadge.textContent = passed ? "OK" : "Превышен порог";
+    // Бейдж строго через textContent: OK / Превышен порог расхождения (порог назван).
+    const threshold = `Превышен порог расхождения (${MAX_DIFF_PERCENT}%)`;
+    el.diffBadge.textContent = passed ? "OK" : threshold;
     el.diffBadge.className = passed ? "badge ok" : "badge err";
     const viewports = Array.isArray(data?.viewports) ? data.viewports : [];
     for (const vp of viewports) {
@@ -249,7 +252,7 @@
           "div",
           "splitview-row",
           `${vp?.width ?? "—"}px: ${fmtPercent(vp?.diff_percent)} — ` +
-            `${vp?.passed === true ? "OK" : "Превышен порог"}`,
+            `${vp?.passed === true ? "OK" : threshold}`,
         ),
       );
       const sections = Array.isArray(vp?.sections) ? vp.sections : [];
@@ -258,9 +261,7 @@
           make(
             "p",
             "insp-status",
-            `Секция (${section?.x ?? 0}, ${section?.y ?? 0}) ` +
-              `${section?.width ?? 0}×${section?.height ?? 0}: ${fmtPercent(section?.percent)} ` +
-              `(${section?.diff_pixels ?? 0}/${section?.total_pixels ?? 0} px)`,
+            `Секция ${section?.x ?? 0}×${section?.y ?? 0}: ${fmtPercent(section?.percent)} расхождения`,
           ),
         );
       }
@@ -279,11 +280,15 @@
     // Стенды 19–22: пустой проект — нейтральный статус и ноль запросов
     // к /api/projects/... (инициализация без проекта не трогает сеть).
     if (currentProject === "") {
-      setStatus("Проект не подключён — Split-View недоступен.", "");
+      // WR-05: единая формулировка — причина и действие, не только «недоступно».
+      setStatus(
+        "Проект не подключён — редактирование недоступно. Откройте страницу с ?project=<имя> или выберите проект в тулбаре.",
+        "",
+      );
       return;
     }
     if (previewOrigin === "") {
-      setStatus("Превью не настроено — Split-View недоступен.", "");
+      setStatus("Превью не настроено — сравнение «ДО / ПОСЛЕ» недоступно.", "");
       return;
     }
     void load();

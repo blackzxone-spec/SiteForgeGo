@@ -433,8 +433,8 @@ func TestStep21InspectorDiffPreview(t *testing.T) {
 
 	// 1. Цепочка «токен → ping → SSE» установлена: бейдж API ok. Панель
 	// правки получила проект из preview-config: #insp-project — идентификатор.
-	waitFor(30*time.Second, "бейдж API: ok", func() bool {
-		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: ok")
+	waitFor(30*time.Second, "бейдж API: подключено", func() bool {
+		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: подключено")
 	})
 	waitFor(30*time.Second, "проект передан в панель (preview-config.project)", func() bool {
 		return domText(`document.getElementById("insp-project").textContent`) == projectID

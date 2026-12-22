@@ -1,6 +1,6 @@
 // audit_panel.js — SiteForge Go (Шаг 22b): панель аудита facts.json/assets.json
 // и живой индикатор Deploy Gate (steps/22_school_wizard_audit_ui.md).
-// Сводка GET /api/projects/{p}/audit: чужие факты («Заменить на наше» /
+// Сводка GET /api/projects/{p}/audit: чужие факты («Заменить текстом школы» /
 // «Удалить блок»), галерея донорских ассетов с одно-клик заменой фото/
 // логотипа (multipart, строгая обработка 400/413) и таблица внешних ссылок
 // (замена строго на http/https или удаление). Индикатор Gate (ready +
@@ -47,14 +47,19 @@
   function renderGate(gate) {
     const ready = gate && gate.ready === true;
     const b = gate?.blockers || { facts: 0, assets: 0, links: 0 };
+    // UX-05: индикатор считает только факты/ассеты/ссылки аудита — рамка
+    // проверки названа явно, чтобы «готов» не противоречил 400 сборки
+    // (полный Gate: формы и бренд-скан проверяются сборкой).
+    const scope = "формы и бренд-скан проверяет сборка";
     const text = ready
-      ? "Deploy Gate: готов"
-      : `Deploy Gate: не готов (факты ${b.facts} / ассеты ${b.assets} / ссылки ${b.links})`;
+      ? `Deploy Gate: готов — проверены факты/ассеты/ссылки аудита; ${scope}.`
+      : `Deploy Gate: не готов (факты ${b.facts} / ассеты ${b.assets} / ссылки ${b.links}) — проверены только они; ${scope}.`;
     // Тулбар (элемент из index.html) и локальная строка панели.
     const badge = document.getElementById("deploy-gate");
     if (badge) {
       badge.textContent = ready ? "готов" : "не готов";
       badge.className = ready ? "badge ok" : "badge err";
+      badge.title = `Рамка индикатора: факты, ассеты и ссылки аудита; ${scope}.`;
     }
     el.gate.textContent = text;
     el.gate.className = ready ? "insp-status insp-status-ok" : "insp-status insp-status-warn";
@@ -70,12 +75,12 @@
     return `/api/projects/${encodeURIComponent(currentProject)}${suffix}`;
   }
 
-  // 409 Conflict: обновить rev из current_rev, перечитать сводку, предупредить.
-  async function handleConflict(result, fallback) {
-    const current = SFCore.conflictRev(result);
+  // 409 Conflict (WR-02): обновить rev из current_rev, перечитать сводку и
+  // явно назвать судьбу действия: оно НЕ выполнено, введённый текст утрачен.
+  async function handleConflict(result) {
     revStore.resolveConflict(result.data);
     setStatus(
-      `${SFCore.errorText(result, fallback)} Ревизия обновлена (rev ${current || "?"}), данные перечитаны.`,
+      `${SFCore.conflictText(result, "введённый текст не сохранён")} Сводка перечитана.`,
       "warn",
     );
     await load();
@@ -108,7 +113,7 @@
     filter.id = "audit-assets-filter";
     filter.checked = true;
     filter.addEventListener("change", renderAssets);
-    const filterLabel = make("label", "", "фильтр donor_unverified");
+    const filterLabel = make("label", "", "Только неподтверждённые донорские изображения");
     filterLabel.prepend(filter);
     box.append(gate, reloadBtn, filterLabel);
     el.reloadBtn = reloadBtn;
@@ -165,8 +170,8 @@
     }
     for (const fact of list) {
       const row = actionRow(fact.kind || "fact", fact.id || "", fact.text || "", [
-        ["Заменить на наше", "insp-btn", () => void replaceFact(fact)],
-        ["Удалить блок", "insp-btn insp-btn-danger", () => void deleteFact(fact.id)],
+        ["Заменить текстом школы", "insp-btn", () => void replaceFact(fact)],
+        ["Удалить факт", "insp-btn insp-btn-danger", () => void deleteFact(fact.id)],
       ]);
       if (fact.verified === true) {
         row.append(make("span", "badge ok", "подтверждён"));
@@ -218,7 +223,7 @@
       const safe = /^https?:\/\//i.test(url) ? url : ""; // href — только http/https
       const row = actionRow("link", link.id || "", url, [
         ["Заменить", "insp-btn", () => void replaceLink(link)],
-        ["Удалить блок", "insp-btn insp-btn-danger", () => void deleteFact(link.id)],
+        ["Удалить ссылку", "insp-btn insp-btn-danger", () => void deleteFact(link.id)],
       ]);
       if (safe !== "") {
         const a = make("a", "block-label", url);
@@ -250,7 +255,7 @@
     });
     if (!result) return;
     if (result.status === 409) {
-      await handleConflict(result, "Конфликт ревизий при замене факта.");
+      await handleConflict(result);
       return;
     }
     if (!result.ok) {
@@ -267,7 +272,7 @@
     });
     if (!result) return;
     if (result.status === 409) {
-      await handleConflict(result, "Конфликт ревизий при удалении.");
+      await handleConflict(result);
       return;
     }
     if (!result.ok) {
@@ -289,7 +294,7 @@
     });
     if (!result) return;
     if (result.status === 409) {
-      await handleConflict(result, "Конфликт ревизий при замене ссылки.");
+      await handleConflict(result);
       return;
     }
     if (!result.ok) {
@@ -314,7 +319,7 @@
     const result = await apiCall(projectUrl("/assets/replace"), { method: "POST", body: form });
     setBusy(false);
     if (result.status === 409) {
-      await handleConflict(result, "Конфликт ревизий при замене изображения.");
+      await handleConflict(result);
       return;
     }
     if (result.status === 400) {
@@ -376,7 +381,11 @@
     if (!buildUI()) return;
     if (currentProject === "") {
       renderGate(null);
-      setStatus("Проект не подключён — панель аудита недоступна.", "");
+      // WR-05: единая формулировка — причина и действие, не только «недоступно».
+      setStatus(
+        "Проект не подключён — редактирование недоступно. Откройте страницу с ?project=<имя> или выберите проект в тулбаре.",
+        "",
+      );
       return;
     }
     void load();

@@ -177,7 +177,12 @@ func (a *SEOAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 			if meta, mErr := a.mgr.ReadMeta(project); mErr == nil {
 				current = meta.Rev
 			}
-			writeJSONErrorExtra(w, http.StatusConflict, err.Error(), current)
+			// WR-01/WR-02: человеческий итог вместо внутреннего префикса патчера.
+			writeJSONErrorExtra(
+				w, http.StatusConflict,
+				fmt.Sprintf("Проект уже изменён (ревизия %d). Повторите действие.", current),
+				current,
+			)
 		case errors.Is(err, patcher.ErrSEOPageNotFound):
 			writeJSONError(w, http.StatusNotFound, err.Error())
 		case errors.Is(err, patcher.ErrSEOSlugInvalid), errors.Is(err, patcher.ErrSEOSlugCollision):

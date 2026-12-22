@@ -5,9 +5,9 @@ package e2e
 // состоянием + PreviewServer на 8788 + встроенный UI из siteforge.WebFS.
 //
 //Headless-браузер (go-rod + $SITEFORGE_BROWSER) проверяет:
-//  1. UI загружается из embed.FS и устанавливает SSE-соединение (бейдж API ok);
+//  1. UI загружается из embed.FS и устанавливает SSE-соединение (бейдж «API: подключено»);
 //  2. живой лог и прогресс демо-задачи видны в панели логов;
-//  3. итоговый статус succeeded появляется в списке задач после завершения;
+//  3. итоговый статус «завершена» появляется в списке задач после завершения;
 //  4. 0 ошибок консоли и 0 ответов ≥ 400 у эндпоинтов редактора (журнал
 //     перехватывает статусы всех ответов 8787).
 //
@@ -245,9 +245,9 @@ func TestStep19UIShellLiveLog(t *testing.T) {
 		t.Fatalf("таймаут ожидания: %s", desc)
 	}
 
-	// 1. Цепочка «токен → ping → SSE» установлена: бейдж API ok.
-	waitFor(30*time.Second, "бейдж API: ok (SSE-соединение установлено)", func() bool {
-		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: ok")
+	// 1. Цепочка «токен → ping → SSE» установлена: бейдж API подключено (WR-09).
+	waitFor(30*time.Second, "бейдж API: подключено (SSE-соединение установлено)", func() bool {
+		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: подключено")
 	})
 
 	// 2. Демо-задача: живой лог и прогресс должны появиться в панели логов.
@@ -306,12 +306,13 @@ func TestStep19UIShellLiveLog(t *testing.T) {
 	}
 	t.Logf("скриншот desktop 1440x900: %s", shotPath)
 
-	// 3. Состояние после завершения: итоговый статус виден в списке задач.
+	// 3. Состояние после завершения: итоговый статус виден в списке задач
+	// (WR-03: русская метка «завершена», enum — в data-status бейджа).
 	if err := handle.Wait(); err != nil {
 		t.Fatalf("демо-задача завершилась ошибкой: %v", err)
 	}
-	waitFor(30*time.Second, "итоговый статус succeeded в списке задач UI", func() bool {
-		return strings.Contains(domText(`document.getElementById("jobs-list").textContent`), "succeeded")
+	waitFor(30*time.Second, "итоговый статус «завершена» в списке задач UI", func() bool {
+		return strings.Contains(domText(`document.getElementById("jobs-list").textContent`), "завершена")
 	})
 
 	// Скриншот mobile 390x844: финальное состояние каркаса.

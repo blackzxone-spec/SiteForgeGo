@@ -6,8 +6,8 @@
 //
 // Обработка кодов: 400 — блокеры/валидация (текст сервера + список
 // блокеров Gate в ответе сборки), 404 — «проект не найден», 502 —
-// ошибки SSH/DNS (префикс «Ошибка SSH/DNS»). Сетевая ошибка — отдельная
-// ветка.
+// ошибки SSH/DNS, 503 — сервис временно недоступен (WR-08). Сетевая
+// ошибка — отдельная ветка.
 //
 // Безопасность: пути к SSH-ключам и other секреты НЕ логируются
 // (ни в статус-строки, ни в консоль) и НЕ сохраняются в localStorage —
@@ -52,14 +52,23 @@
     });
   }
 
-  // Сообщения по кодам ответа: 404/502 — отдельные ветки, 400 — текст сервера.
+  // Сообщения по кодам ответа: 404/502/503 — отдельные ветки (WR-08),
+  // 400 — текст сервера (уже санитизирован на границе API).
   function reportError(result, fallback) {
     if (result.status === 404) {
       setStatus("Проект не найден (404).", "err");
       return;
     }
     if (result.status === 502) {
-      setStatus(`Ошибка SSH/DNS: ${SFCore.errorText(result, "деплой не выполнен")}`, "err");
+      const detail = result.data && typeof result.data.error === "string" ? result.data.error : "";
+      setStatus(
+        `Не удалось связаться с сервером (SSH/DNS)${detail ? `: ${detail}` : ""}. Проверьте хост, путь к ключу и known_hosts.`,
+        "err",
+      );
+      return;
+    }
+    if (result.status === 503) {
+      setStatus("Деплой не выполнен: сервис временно недоступен (503). Повторите позже.", "err");
       return;
     }
     setStatus(SFCore.errorText(result, fallback), "err");
@@ -94,7 +103,7 @@
 
     // Секция 1: продакшн-сборка с Deploy Gate.
     const buildBox = make("div", "insp-block");
-    buildBox.append(make("div", "insp-title", "Продакшн-сборка (Deploy Gate)"));
+    buildBox.append(make("div", "insp-title", "Финальная сборка (продакшн, Deploy Gate)"));
     const buildDomain = labeledInput("deploy-build-domain", "Домен (sitemap/robots)");
     const draftLabel = make("label", "seo-field", "Разрешить черновик при блокерах");
     const draftCheck = document.createElement("input");
@@ -128,9 +137,9 @@
       ["host", "deploy-ssh-host", "Хост (user@host)"],
       ["identity_file", "deploy-ssh-identity", "Путь к ключу (на сервере SiteForge)"],
       ["known_hosts_file", "deploy-ssh-known-hosts", "Путь к known_hosts (на сервере)"],
-      ["remote_root", "deploy-ssh-root", "Remote root (абсолютный путь)"],
-      ["formd_upstream", "deploy-ssh-formd", "formd upstream (опционально)"],
-      ["certbot_email", "deploy-ssh-certbot", "Certbot email (опционально)"],
+      ["remote_root", "deploy-ssh-root", "Удалённый каталог (абсолютный путь)"],
+      ["formd_upstream", "deploy-ssh-formd", "Сервис форм formd — адрес (опционально)"],
+      ["certbot_email", "deploy-ssh-certbot", "Email для Certbot (опционально)"],
     ]) {
       const field = labeledInput(id, label);
       sshFields[key] = field.input;
@@ -153,13 +162,13 @@
       ["host", "deploy-rb-host", "Хост (user@host)"],
       ["identity_file", "deploy-rb-identity", "Путь к ключу (на сервере SiteForge)"],
       ["known_hosts_file", "deploy-rb-known-hosts", "Путь к known_hosts (на сервере)"],
-      ["remote_root", "deploy-rb-root", "Remote root (абсолютный путь)"],
+      ["remote_root", "deploy-rb-root", "Удалённый каталог (абсолютный путь)"],
     ]) {
       const field = labeledInput(id, label);
       rollbackFields[key] = field.input;
       rollbackBox.append(field.label);
     }
-    const rollbackBtn = make("button", "insp-btn insp-btn-danger", "Откатить");
+    const rollbackBtn = make("button", "insp-btn insp-btn-danger", "Откатить релиз");
     rollbackBtn.type = "button";
     rollbackBtn.id = "deploy-rollback-btn";
     rollbackBtn.addEventListener("click", () => void onRollback());
@@ -176,37 +185,110 @@
 
   // --- Блокеры Gate ------------------------------------------------------------------
 
-  function renderBlockers(list) {
+  // blockerCategory — русские имена категорий блокеров (WR-06, глоссарий).
+  function blockerCategory(category) {
+    const names = {
+      facts: "Факты",
+      assets: "Ассеты",
+      links: "Ссылки",
+      forms: "Формы",
+      brand: "Бренд-скан",
+    };
+    return names[category] || category || "?";
+  }
+
+  // jumpToBlock — переход «блокере → блок» (UX-06): вкладка «Инспектор»
+  // и выбор блока (контракт SFInspector.onBlockSelected, как у SF_SELECT).
+  function jumpToBlock(blockId) {
+    const tab = document.querySelector('.tab[data-tab="inspector"]');
+    if (tab) tab.click();
+    if (window.SFInspector && typeof window.SFInspector.onBlockSelected === "function") {
+      window.SFInspector.onBlockSelected(blockId);
+    }
+  }
+
+  // renderBlockers — блокеры Gate ответа 400 сборки (UX-06/WR-06): счётчики
+  // категорий, «×N» агрегированных групп с выборкой блоков (клик — переход
+  // к блоку), пометка «Список сокращён» и кнопка «Полный список»
+  // (повторный запрос ?blockers=full). meta: {counts, truncated, full}.
+  function renderBlockers(items, meta) {
     el.blockers.textContent = "";
-    const items = Array.isArray(list) ? list : [];
-    if (items.length === 0) {
+    const list = Array.isArray(items) ? items : [];
+    const info = meta && typeof meta === "object" ? meta : {};
+    if (list.length === 0 && !info.counts) {
       el.blockersWrap.hidden = true;
       return;
     }
-    for (const b of items) {
+    if (info.counts && typeof info.counts === "object") {
+      const entries = Object.entries(info.counts).filter(([, n]) => Number(n) > 0);
+      const total = entries.reduce((sum, [, n]) => sum + Number(n), 0);
+      const parts = entries.map(
+        ([category, n]) => `${blockerCategory(category).toLowerCase()} ${n}`,
+      );
+      el.blockers.append(
+        make(
+          "li",
+          "",
+          `Блокеры: всего ${total}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}.`,
+        ),
+      );
+    }
+    for (const b of list) {
       if (!b || typeof b !== "object") continue;
+      if (Array.isArray(b.sample_block_ids)) {
+        // Агрегированная группа: «×N» и выборка ID блоков — кликабельны.
+        const li = make("li", "");
+        li.textContent = `${blockerCategory(b.category)}: ${b.file || ""} — ${b.reason || ""} (×${b.count || 0}; блоки: `;
+        const ids = make("span", "block-label");
+        b.sample_block_ids.forEach((id, i) => {
+          if (i > 0) ids.append(document.createTextNode(", "));
+          const link = make("button", "insp-btn", id);
+          link.type = "button";
+          link.addEventListener("click", () => jumpToBlock(id));
+          ids.append(link);
+        });
+        const fragment = b.sample_fragment ? `) — пример: «${b.sample_fragment}»` : ")";
+        li.append(ids, document.createTextNode(fragment));
+        el.blockers.append(li);
+        continue;
+      }
       const block = b.block_id ? ` ${b.block_id}` : "";
       const fragment = b.fragment ? ` — ${b.fragment}` : "";
       el.blockers.append(
         make(
           "li",
           "",
-          `${b.category || "?"}: ${b.file || ""}${block}: ${b.reason || ""}${fragment}`,
+          `${blockerCategory(b.category)}: ${b.file || ""}${block}: ${b.reason || ""}${fragment}`,
         ),
       );
+    }
+    if (info.truncated === true) {
+      const li = make(
+        "li",
+        "insp-status insp-status-warn",
+        "Список сокращён — показаны не все блокеры.",
+      );
+      const fullBtn = make("button", "insp-btn", "Полный список");
+      fullBtn.type = "button";
+      fullBtn.addEventListener("click", () => void onBuild(true));
+      li.append(document.createTextNode(" "), fullBtn);
+      el.blockers.append(li);
     }
     el.blockersWrap.hidden = false;
   }
 
   // --- Действия ------------------------------------------------------------------------
 
-  async function onBuild() {
+  async function onBuild(full) {
     if (currentProject === "" || busy) return;
     setBusy(true);
-    const result = await apiCall(projectUrl("/deploy/build"), {
-      domain: inputVal("deploy-build-domain"),
-      allow_draft: document.getElementById("deploy-build-draft").checked,
-    });
+    const result = await apiCall(
+      projectUrl("/deploy/build") + (full === true ? "?blockers=full" : ""),
+      {
+        domain: inputVal("deploy-build-domain"),
+        allow_draft: document.getElementById("deploy-build-draft").checked,
+      },
+    );
     setBusy(false);
     if (result.status === 404) {
       reportError(result, "Сборка не выполнена");
@@ -214,16 +296,16 @@
     }
     if (!result.ok) {
       // 400 сборки при блокировке Gate: текст сервера + структурированный
-      // список блокеров в ответе (контракт 32b; renderBlockers скроет список при null).
-      renderBlockers(
-        result.data && Array.isArray(result.data.blockers) ? result.data.blockers : null,
-      );
+      // список блокеров и счётчики (контракт 32b/UX-06; renderBlockers
+      // скроет список при пустом ответе).
+      const data = result.data && typeof result.data === "object" ? result.data : {};
+      renderBlockers(data.blockers, { counts: data.counts, truncated: data.truncated });
       reportError(result, "Сборка не выполнена");
       return;
     }
     const data = result.data || {};
     renderBlockers(data.blockers);
-    const draft = data.draft === true ? " (черновик DRAFT_DO_NOT_PUBLISH)" : "";
+    const draft = data.draft === true ? " (черновик — не для публикации)" : "";
     setStatus(`Сборка готова: ${data.out_dir || ""}${draft}`, data.draft === true ? "warn" : "ok");
   }
 
@@ -265,7 +347,8 @@
       return;
     }
     const data = result.data || {};
-    setStatus(`Откат выполнен: current → ${data.target || ""}.`, "ok");
+    // WR-10: «откат» релиза не коллизирует с отменой ревизии инспектора.
+    setStatus(`Релиз откачен к ${data.target || ""}.`, "ok");
   }
 
   // --- Публичный API (вызывается из web/app.js) -------------------------------------------
@@ -276,7 +359,11 @@
     currentProject = typeof config.project === "string" ? config.project : "";
     if (!buildUI()) return;
     if (currentProject === "") {
-      setStatus("Проект не подключён — панель деплоя недоступна.", "");
+      // WR-05: единая формулировка — причина и действие, не только «недоступно».
+      setStatus(
+        "Проект не подключён — редактирование недоступно. Откройте страницу с ?project=<имя> или выберите проект в тулбаре.",
+        "",
+      );
       return;
     }
     setStatus("Готово к сборке и деплою.", "");

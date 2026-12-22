@@ -43,34 +43,57 @@ const projectRevStore = SFCore.createRevStore();
 
 // --- Токен сессии и health-проверка -----------------------------------------
 
+// fetchSessionToken бросает Error с видом причины: "network" (обрыв связи),
+// "http:<код>" (сервер ответил не-ok — серверный режим), "empty" (пустой токен).
 async function fetchSessionToken() {
-  const resp = await fetch("/session", { cache: "no-store" });
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-  const data = await resp.json();
-  sessionToken = data.token || "";
-  if (!sessionToken) throw new Error("пустой токен");
+  let resp;
+  try {
+    resp = await fetch("/session", { cache: "no-store" });
+  } catch {
+    throw new Error("network");
+  }
+  if (!resp.ok) throw new Error(`http:${resp.status}`);
+  const data = await resp.json().catch(() => null);
+  sessionToken = data && typeof data.token === "string" ? data.token : "";
+  if (!sessionToken) throw new Error("empty");
 }
 
 async function initSession() {
+  let tokenErr = null;
   try {
     await fetchSessionToken();
-  } catch {
+  } catch (err) {
+    tokenErr = err;
+  }
+  if (tokenErr) {
     // Серверный режим (Basic Auth) не выдаёт /session: каркас работает без
     // API-слоя задач, бейдж честно сообщает о недоступности; F2/UX-04 —
     // явный баннер «редактор недоступен» вместо мёртвого кадра превью.
+    // WR-09: обрыв сети и серверный режим различаются в надписи бейджа.
     sessionToken = "";
     sessionOk = false;
-    setApiStatus("API: недоступен", "err");
-    serverBannerEl.hidden = false;
+    if (String(tokenErr.message).startsWith("http:")) {
+      setApiStatus("API: недоступен", "err");
+      serverBannerEl.hidden = false;
+    } else if (tokenErr.message === "empty") {
+      setApiStatus("API: ошибка", "err");
+    } else {
+      setApiStatus("API: нет сети", "err");
+    }
     return;
   }
   try {
     const resp = await apiFetch("/api/ping");
     sessionOk = resp.ok;
-    setApiStatus(sessionOk ? "API: ok" : "API: ошибка", sessionOk ? "ok" : "err");
+    // WR-09: 401/403 (протухший токен после перезапуска сервера) — отдельная
+    // надпись с действием, не смешанная с «сети нет».
+    if (sessionOk) setApiStatus("API: подключено", "ok");
+    else if (resp.status === 401 || resp.status === 403)
+      setApiStatus("API: сессия истекла — обновите страницу", "err");
+    else setApiStatus("API: ошибка", "err");
   } catch {
     sessionOk = false;
-    setApiStatus("API: недоступен", "err");
+    setApiStatus("API: нет сети", "err");
   }
 }
 
@@ -399,7 +422,7 @@ function handleCaptureEvent(ev) {
     params.set("project", activeCaptureProject);
     location.search = params.toString();
   } else if (ev.type === "job.failed") {
-    npProgressTextEl.textContent = `захват остановлен: ${ev.message || "ошибка шага"}`;
+    npProgressTextEl.textContent = `захват завершился ошибкой: ${ev.message || "ошибка шага"}`;
     npCancelEl.disabled = true;
     npSubmitEl.disabled = false;
     showNpError("захват завершился ошибкой — подробности в живом логе");
@@ -497,7 +520,7 @@ function renderSnapshot(jobs) {
   jobsListEl.textContent = "";
   jobRows.clear(); // DOM очищен — ссылки на строки устарели
   for (const job of jobs) upsertJobRow(job);
-  appendLogLine(`Снимок состояния: задач в реестре — ${jobs.length}`, "info");
+  appendLogLine(`Задачи восстановлены: ${jobs.length}`, "info");
 }
 
 // applyEvent — живое событие задачи: строка лога + обновление строки задачи.
@@ -509,11 +532,11 @@ function applyEvent(ev) {
   let text = "";
   switch (ev.type) {
     case "job.started":
-      text = `задача отправлена: ${ev.message || ""}`;
+      text = `задача запущена: ${ev.message || ""}`;
       cls = "info";
       break;
     case "job.resumed":
-      text = `задача возобновлена с чекпойнта ${ev.done || 0}/${ev.total || 0}`;
+      text = `задача продолжена с шага ${ev.done || 0}/${ev.total || 0}`;
       cls = "warn";
       break;
     case "job.log":
@@ -533,7 +556,8 @@ function applyEvent(ev) {
       cls = "ok";
       break;
     case "job.failed":
-      text = `задача остановлена: ${ev.message || "ошибка шага"}`;
+      // WR-04: ошибка не смешивается с штатной отменой (canceled).
+      text = `задача завершилась ошибкой: ${ev.message || "ошибка шага"}`;
       cls = "err";
       break;
     case "job.canceled":
@@ -623,7 +647,9 @@ function upsertJobRow(job) {
   }
   row.querySelector(".job-label").textContent = `${job.id} — ${job.label || job.kind}`;
   const statusEl = row.querySelector(".badge");
-  statusEl.textContent = job.status;
+  // WR-03: русская метка статуса; enum сохранён в data-status (контракт тестов).
+  statusEl.textContent = statusLabel(job.status);
+  statusEl.dataset.status = job.status;
   statusEl.className = `badge ${statusClass(job.status)}`;
   row.querySelector(".job-count").textContent =
     job.units_total > 0 ? `${job.units_done}/${job.units_total}` : "";
@@ -639,8 +665,19 @@ function refreshJobRow(jobId, finalType) {
       : finalType === "job.failed"
         ? "failed"
         : "canceled";
-  statusEl.textContent = status;
+  statusEl.textContent = statusLabel(status);
+  statusEl.dataset.status = status;
   statusEl.className = `badge ${statusClass(status)}`;
+}
+
+// statusLabel — русские лейблы статусов задач (WR-03, единый глоссарий);
+// неизвестное значение возвращается как есть (не ломаем будущие enum).
+function statusLabel(status) {
+  if (status === "running") return "выполняется";
+  if (status === "succeeded") return "завершена";
+  if (status === "failed") return "ошибка";
+  if (status === "canceled") return "отменена";
+  return status;
 }
 
 function statusClass(status) {

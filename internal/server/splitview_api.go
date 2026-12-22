@@ -244,12 +244,13 @@ func (a *SplitViewAPI) handleVisualDiff(w http.ResponseWriter, r *http.Request) 
 	donorFile := filepath.Join(a.mgr.ProjectDir(project), storage.DirDonor, "index.html")
 	workingFile := filepath.Join(a.mgr.ProjectDir(project), storage.DirWorking, "index.html")
 	if _, err := os.Stat(donorFile); err != nil {
+		// WR-07: без префикса пакета и пути к файлу — с причиной и действием.
 		writeJSONError(w, http.StatusConflict,
-			"splitview: донорский снапшот отсутствует (donor/index.html) — захват не выполнялся или не завершён, визуальная регрессия недоступна")
+			"Донорская копия сайта недоступна: захват не выполнялся или не завершён. Повторите захват сайта — сравнение «ДО / ПОСЛЕ» станет доступно.")
 		return
 	}
 	if _, err := os.Stat(workingFile); err != nil {
-		writeJSONError(w, http.StatusConflict, "splitview: рабочая копия отсутствует (working/index.html) — сайт не захвачен")
+		writeJSONError(w, http.StatusConflict, "Рабочая копия сайта отсутствует — сайт не захвачен. Выполните захват сайта.")
 		return
 	}
 	donorURL := fileURL(donorFile)

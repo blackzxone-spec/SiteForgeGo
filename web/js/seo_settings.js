@@ -72,7 +72,7 @@
     const statusRow = make("div", "splitview-row");
     el.status = make("span", "badge", "SEO: загрузка…");
     el.status.id = "seo-status";
-    el.reloadBtn = make("button", "", "Перечитать");
+    el.reloadBtn = make("button", "", "Обновить");
     el.reloadBtn.id = "seo-reload-btn";
     el.reloadBtn.type = "button";
     el.reloadBtn.addEventListener("click", () => void loadSEO());
@@ -88,7 +88,7 @@
     el.saveBtn.id = "seo-save-btn";
     el.saveBtn.type = "button";
     el.saveBtn.addEventListener("click", () => void saveSEO());
-    el.rev = make("span", "badge", "rev: —");
+    el.rev = make("span", "badge", "Ревизия: —");
     el.rev.id = "seo-rev";
     saveRow.append(el.saveBtn, el.rev);
     root.appendChild(saveRow);
@@ -111,7 +111,7 @@
     aiRow.append(el.aiLoadBtn, el.aiStatus);
     root.appendChild(aiRow);
 
-    el.aiRoles = make("p", "insp-status", "Роли: —");
+    el.aiRoles = make("p", "insp-status", "Назначения: —");
     el.aiRoles.id = "ai-roles";
     root.appendChild(el.aiRoles);
     el.aiSlots = make("div", "seo-ai-slots");
@@ -149,20 +149,21 @@
     }
     const data = result.data;
     revStore.adopt(data);
-    el.rev.textContent = `rev: ${revStore.get()}`;
+    el.rev.textContent = `Ревизия: ${revStore.get()}`;
     renderPages(Array.isArray(data?.pages) ? data.pages : []);
     renderLeaks(data?.donor_leaks);
     setStatus(el.status, "SEO: загружено", "ok");
   }
 
+  // WR-12: двухъязычные подписи — русский термин + имя поля API в скобках.
   const PAGE_FIELDS = [
-    ["slug", "slug"],
-    ["title", "title"],
-    ["description", "description"],
-    ["og_title", "og:title"],
-    ["og_description", "og:description"],
-    ["og_image", "og:image"],
-    ["canonical", "canonical"],
+    ["slug", "Slug (адрес страницы)"],
+    ["title", "Заголовок (title)"],
+    ["description", "Описание (description)"],
+    ["og_title", "OG-заголовок (og:title)"],
+    ["og_description", "OG-описание (og:description)"],
+    ["og_image", "OG-изображение (og:image)"],
+    ["canonical", "Канонический URL (canonical)"],
   ];
 
   function renderPages(list) {
@@ -218,19 +219,23 @@
     if (result.ok) {
       // F1: ревизия только из ответа сервера (эвристика «+1» исключена).
       revStore.adopt(data);
-      el.rev.textContent = `rev: ${revStore.get()}`;
+      el.rev.textContent = `Ревизия: ${revStore.get()}`;
       renderPages(Array.isArray(data?.pages) ? data.pages : []);
       renderLeaks(data?.donor_leaks);
       if (typeof reloadPreview === "function") reloadPreview(revStore.get());
-      setStatus(el.status, `SEO сохранено — rev ${revStore.get()}`, "ok");
+      setStatus(el.status, `SEO сохранено — ревизия ${revStore.get()}`, "ok");
       return;
     }
     if (result.status === 409) {
-      // Конфликт ревизий: обновить current_rev, перечитать страницы,
-      // предупредить пользователя (локальные правки утрачиваются при перечитке).
+      // Конфликт ревизий (WR-02): действие НЕ применено, несохранённые правки
+      // сброшены при перечитке — сказано явно, до перечитки.
       revStore.resolveConflict(data);
       await loadSEO();
-      setStatus(el.status, `Конфликт ревизий — данные перечитаны (rev ${revStore.get()})`, "warn");
+      setStatus(
+        el.status,
+        SFCore.conflictText(result, "несохранённые правки сброшены при перечитке"),
+        "warn",
+      );
       return;
     }
     setStatus(el.status, SFCore.errorText(result, "Сохранение SEO не выполнено"), "err");
@@ -251,7 +256,9 @@
 
   function renderAISettings(data) {
     const roles = data?.roles && typeof data.roles === "object" ? data.roles : {};
-    el.aiRoles.textContent = `Роли: worker — ${roles.worker || "—"}, architect — ${roles.architect || "—"}`;
+    el.aiRoles.textContent =
+      `Назначения: worker (правка сайта) — ${roles.worker || "—"}; ` +
+      `architect (проверка) — ${roles.architect || "—"}`;
     el.aiSlots.textContent = "";
     aiSlots.length = 0;
     const slots = Array.isArray(data?.slots) ? data.slots : [];
@@ -274,10 +281,10 @@
     box.appendChild(head);
 
     const fields = [
-      [`ai-${safe}-base-url`, "base_url", slot.base_url],
-      [`ai-${safe}-model-id`, "model_id", slot.model_id],
-      [`ai-${safe}-timeout`, "timeout_sec", slot.timeout_sec],
-      [`ai-${safe}-reasoning`, "reasoning_effort", slot.reasoning_effort],
+      [`ai-${safe}-base-url`, "Адрес API (base_url)", slot.base_url],
+      [`ai-${safe}-model-id`, "Идентификатор модели (model_id)", slot.model_id],
+      [`ai-${safe}-timeout`, "Таймаут, сек (timeout_sec)", slot.timeout_sec],
+      [`ai-${safe}-reasoning`, "Усилие рассуждений (reasoning_effort)", slot.reasoning_effort],
     ];
     const inputs = {};
     for (const [id, label, value] of fields) {
@@ -300,7 +307,7 @@
       ? `Текущий ключ: ${slot.api_key_masked || "••••"}`
       : "Ключ не задан";
     box.appendChild(mask);
-    const keyField = labeledInput(`ai-${safe}-key`, "Новый api_key");
+    const keyField = labeledInput(`ai-${safe}-key`, "Новый API-ключ (api_key)");
     keyField.input.type = "password";
     keyField.input.autocomplete = "off";
     keyField.input.placeholder = "Оставьте пустым, чтобы сохранить текущий ключ";
@@ -442,14 +449,22 @@
       return;
     }
     const data = result.data;
-    const usage = data?.usage && typeof data.usage === "object" ? data.usage : {};
+    // WR-12: токен-счётчики пользователю бессмысленны — итог подключения и число моделей.
+    const modelsCount = Number(data?.models_count) || 0;
     setLine(
       entry.status,
-      `Соединение OK — моделей: ${data?.models_count ?? 0}, токены: ` +
-        `${usage.prompt_tokens ?? 0}/${usage.completion_tokens ?? 0}/${usage.total_tokens ?? 0} ` +
-        `(prompt/completion/total)`,
+      `Подключение установлено: доступно ${modelsCount} ${modelsPlural(modelsCount)}.`,
       "insp-status-ok",
     );
+  }
+
+  // modelsPlural — русский плюрал для числа моделей (1 модель / 2 модели / 5 моделей).
+  function modelsPlural(n) {
+    const mod10 = n % 10;
+    const mod100 = n % 100;
+    if (mod10 === 1 && mod100 !== 11) return "модель";
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return "модели";
+    return "моделей";
   }
 
   // --- Публичный API (вызывается из web/app.js) ------------------------------------
@@ -465,7 +480,12 @@
     // Стенды 19–23: пустой проект — нейтральный статус и ноль запросов к
     // /api/projects/...; /api/ai/... — только по явному действию пользователя.
     if (currentProject === "") {
-      setStatus(el.status, "Проект не подключён — SEO-редактор недоступен.", "");
+      // WR-05: единая формулировка — причина и действие, не только «недоступно».
+      setStatus(
+        el.status,
+        "Проект не подключён — редактирование недоступно. Откройте страницу с ?project=<имя> или выберите проект в тулбаре.",
+        "",
+      );
       return;
     }
     void loadSEO();

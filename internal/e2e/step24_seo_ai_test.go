@@ -3,11 +3,11 @@ package e2e
 // Шаг 24c — приёмка Шага 24b в настоящем браузере (Zero-Mock): вкладка
 // «SEO и URL» в headless Brave (go-rod + $SITEFORGE_BROWSER):
 //  1. клик button.tab[data-tab="seo"] → автозагрузка GET /api/projects/{p}/seo:
-//     #seo-status «SEO: загружено», #seo-rev «rev: 2», #seo-donor-leaks виден
+//     #seo-status «SEO: загружено», #seo-rev «Ревизия: 2», #seo-donor-leaks виден
 //     с остатками домена донора (meta + link в index.html);
 //  2. правка slug страницы «about» → «o-nas» и мета-полей (title, description,
 //     og_title, og_description, og_image, canonical) → #seo-save-btn → PUT
-//     под контролем base_rev: #seo-rev «rev: 3», reloadPreview → iframe.src
+//     под контролем base_rev: #seo-rev «Ревизия: 3», reloadPreview → iframe.src
 //     previewOrigin/?sf_rev=3; на диске: working/o-nas.html с новыми мета-тегами,
 //     working/about.html удалён, working/index.html переписан (href на
 //     o-nas.html), urlmap.json обновлён; превью по HTTP отдаёт переписанные
@@ -375,8 +375,8 @@ func TestStep24SeoAi(t *testing.T) {
 	}
 
 	// 1. Цепочка «токен → ping → SSE» установлена; iframe превью подключён.
-	waitFor(30*time.Second, "бейдж API: ok", func() bool {
-		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: ok")
+	waitFor(30*time.Second, "бейдж API: подключено", func() bool {
+		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: подключено")
 	})
 	waitFor(30*time.Second, "iframe.src == точный previewOrigin", func() bool {
 		return domText(`document.getElementById("preview").getAttribute("src")`) == previewOrigin+"/"
@@ -391,8 +391,8 @@ func TestStep24SeoAi(t *testing.T) {
 	waitFor(30*time.Second, "статус SEO: загружено", func() bool {
 		return domText(`document.getElementById("seo-status").textContent`) == "SEO: загружено"
 	})
-	if got := domText(`document.getElementById("seo-rev").textContent`); got != "rev: 2" {
-		t.Errorf("#seo-rev = %q, хочу «rev: 2» (ревизия после seeding)", got)
+	if got := domText(`document.getElementById("seo-rev").textContent`); got != "Ревизия: 2" {
+		t.Errorf("#seo-rev = %q, хочу «Ревизия: 2» (ревизия после seeding)", got)
 	}
 	if got := domText(`document.getElementById("seo-donor-leaks").hidden`); got != "false" {
 		t.Errorf("#seo-donor-leaks hidden = %q, хочу false (утечки донора есть)", got)
@@ -418,11 +418,11 @@ func TestStep24SeoAi(t *testing.T) {
 	setInput("#seo-1-og_image", "https://example.org/og.png")
 	setInput("#seo-1-canonical", "https://example.org/o-nas.html")
 	click("#seo-save-btn")
-	waitFor(30*time.Second, "статус SEO сохранено — rev 3", func() bool {
-		return domText(`document.getElementById("seo-status").textContent`) == "SEO сохранено — rev 3"
+	waitFor(30*time.Second, "статус SEO сохранено — ревизия 3", func() bool {
+		return domText(`document.getElementById("seo-status").textContent`) == "SEO сохранено — ревизия 3"
 	})
-	if got := domText(`document.getElementById("seo-rev").textContent`); got != "rev: 3" {
-		t.Errorf("#seo-rev после сохранения = %q, хочу «rev: 3»", got)
+	if got := domText(`document.getElementById("seo-rev").textContent`); got != "Ревизия: 3" {
+		t.Errorf("#seo-rev после сохранения = %q, хочу «Ревизия: 3»", got)
 	}
 	// reloadPreview(rev): iframe превью перезагружен с ?sf_rev=3.
 	waitFor(15*time.Second, "iframe.src == previewOrigin/?sf_rev=3", func() bool {
@@ -493,7 +493,7 @@ func TestStep24SeoAi(t *testing.T) {
 	waitFor(15*time.Second, "статус ИИ: загружены", func() bool {
 		return domText(`document.getElementById("ai-status").textContent`) == "загружены"
 	})
-	if got := domText(`document.getElementById("ai-roles").textContent`); got != "Роли: worker — local_default, architect — cloud_architect" {
+	if got := domText(`document.getElementById("ai-roles").textContent`); got != "Назначения: worker (правка сайта) — local_default; architect (проверка) — cloud_architect" {
 		t.Errorf("#ai-roles = %q", got)
 	}
 	for _, slot := range []string{"local_default", "cloud_architect"} {
@@ -524,9 +524,9 @@ func TestStep24SeoAi(t *testing.T) {
 	for _, slot := range []string{"local_default", "cloud_architect"} {
 		click("#ai-" + slot + "-test-btn")
 		waitFor(30*time.Second, "статус соединения "+slot, func() bool {
-			return strings.Contains(domText(`document.getElementById("ai-`+slot+`-status").textContent`), "Соединение OK")
+			return strings.Contains(domText(`document.getElementById("ai-`+slot+`-status").textContent`), "Подключение установлено")
 		})
-		want := "Соединение OK — моделей: 2, токены: 10/5/15 (prompt/completion/total)"
+		want := "Подключение установлено: доступно 2 модели"
 		if got := domText(`document.getElementById("ai-` + slot + `-status").textContent`); got != want {
 			t.Errorf("#ai-%s-status = %q, хочу %q", slot, got, want)
 		}

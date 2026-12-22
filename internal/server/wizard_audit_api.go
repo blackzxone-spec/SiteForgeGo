@@ -298,7 +298,7 @@ func (a *WizardAPI) handleProfileMd(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseMultipartForm(wizardProfileMaxMDBytes); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("тело запроса превышает лимит %d байт", wizardProfileMaxMDBytes))
+			writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("размер запроса превышает допустимый лимит (%s)", humanBytes(wizardProfileMaxMDBytes)))
 		} else {
 			writeJSONError(w, http.StatusBadRequest, "не удалось разобрать multipart-запрос: "+err.Error())
 		}
@@ -316,7 +316,7 @@ func (a *WizardAPI) handleProfileMd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if int64(len(data)) > wizardProfileMaxMDBytes {
-		writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("размер .md-профиля превышает лимит %d байт", wizardProfileMaxMDBytes))
+		writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("размер .md-профиля превышает допустимый лимит (%s)", humanBytes(wizardProfileMaxMDBytes)))
 		return
 	}
 	p, err := parseSchoolProfileMD(data)
@@ -482,7 +482,7 @@ func (a *WizardAPI) handleJobAnonymize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.pool == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "обезличивание недоступно: LLM-слоты не настроены")
+		writeJSONError(w, http.StatusServiceUnavailable, "ИИ недоступен: не настроена модель. Откройте «SEO и URL» → «Настройки слотов ИИ», укажите адрес и API-ключ, сохраните.")
 		return
 	}
 	mgr, pool := a.mgr, a.pool
@@ -564,7 +564,7 @@ func (a *WizardAPI) handleJobCancel(w http.ResponseWriter, r *http.Request) {
 	// Уже завершённая задача не отменяется: Handle.Cancel после завершения —
 	// no-op, но сообщать «canceled» о завершённой задаче было бы неправдой.
 	if j, known := a.runner.Get(id); known && j.Status != jobs.StatusRunning {
-		writeJSONError(w, http.StatusConflict, fmt.Sprintf("задача %s уже завершена (статус %s), отмена невозможна", id, j.Status))
+		writeJSONError(w, http.StatusConflict, fmt.Sprintf("задача %s уже завершена (статус: %s), отмена невозможна", id, goStatusRU(j.Status)))
 		return
 	}
 	h.Cancel()
@@ -738,7 +738,7 @@ func (a *WizardAPI) handleAssetReplace(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseMultipartForm(4 << 20); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("тело запроса превышает лимит %d байт", maxImageRequestBytes))
+			writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("размер запроса превышает допустимый лимит (%s)", humanBytes(maxImageRequestBytes)))
 		} else {
 			writeJSONError(w, http.StatusBadRequest, "не удалось разобрать multipart-запрос: "+err.Error())
 		}
@@ -780,7 +780,7 @@ func (a *WizardAPI) handleAssetReplace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if written > maxImageUploadBytes {
-		writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("размер изображения %d байт превышает лимит %d", written, maxImageUploadBytes))
+		writeJSONError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("размер изображения (%s) превышает допустимый лимит (%s)", humanBytes(written), humanBytes(maxImageUploadBytes)))
 		return
 	}
 	data, mimeName, err := readWizardImage(tmpName)

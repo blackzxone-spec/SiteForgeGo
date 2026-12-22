@@ -8,14 +8,13 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <!-- Верхний тулбар (Шаг 19): проект, страницы, вьюпорт, Undo/Redo, статусы.
-       Списки проектов/страниц и Undo/Redo подключатся эндпоинтами на шагах
-       вехи 3–4; до этого элементы отключены (каркас). -->
+  <!-- Верхний тулбар: проект, страницы, вьюпорт, отмена/повтор правки, статусы.
+       Селектор проектов заполняется из GET /api/projects (F2/UX-01). -->
   <header class="toolbar">
     <span class="brand">SiteForge Go</span>
 
     <label class="toolbar-field">Проект
-      <select id="project-select" title="Локальные проекты (GET /api/projects)">
+      <select id="project-select" title="Список проектов">
         <option value="">—</option>
       </select>
     </label>
@@ -23,7 +22,7 @@
          запуск захвата /jobs/capture с отменой и SSE-прогрессом. -->
     <button type="button" id="new-project-btn" title="Создать проект и запустить захват донора">+ Новый проект</button>
     <label class="toolbar-field">Страница
-      <select id="page-select" disabled title="Список страниц из urlmap.json — появится с выбором проекта">
+      <select id="page-select" disabled title="Список страниц">
         <option>—</option>
       </select>
     </label>
@@ -35,11 +34,11 @@
       <button type="button" data-width="390">390px</button>
     </fieldset>
 
-    <button type="button" id="undo-btn" disabled title="Откатить последнюю ревизию проекта — подключено на Шаге 21">Undo</button>
-    <button type="button" id="redo-btn" disabled title="Повторить отменённую ревизию — подключено на Шаге 21">Redo</button>
+    <button type="button" id="undo-btn" disabled title="Отменить последнюю правку">Отменить</button>
+    <button type="button" id="redo-btn" disabled title="Повторить отменённую правку">Повторить</button>
 
-    <span class="toolbar-status">Локальная/облачная LLM: <span id="llm-status" class="badge">—</span></span>
-    <span class="toolbar-status">Deploy Gate: <span id="deploy-gate" class="badge warn">не готов</span></span>
+    <span class="toolbar-status">ИИ-модель (локальная/облачная): <span id="llm-status" class="badge">—</span></span>
+    <span class="toolbar-status" title="Рамка индикатора: факты, ассеты и ссылки аудита; формы и бренд-скан проверяет сборка.">Deploy Gate: <span id="deploy-gate" class="badge warn">не готов</span></span>
 
     <span class="toolbar-spacer"></span>
     <span id="api-status" class="badge">API: подключение…</span>
@@ -77,8 +76,7 @@
       </div>
       <div class="tab-panel active" id="panel-inspector" role="tabpanel">
         <p class="inspector-note">
-          Контекстный инспектор: наведение и выбор блоков работают через мост
-          превью (Шаг 20); правка блока — окно Diff «Было / Стало» (Шаг 21).
+          Наведите курсор на блок в превью и кликните, чтобы открыть правку.
         </p>
         <div class="preview-status" id="preview-status" hidden>
           <div class="preview-status-row">

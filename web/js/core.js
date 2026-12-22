@@ -2,6 +2,10 @@
 // (audit_panel/inspector/school_wizard/seo_settings/split_view/deploy_panel).
 // Единые примитивы вместо построчных копий в панелях:
 //   errorText(result, fallback) — маппер результата apiCall в текст ошибки;
+//     F3/WR-01/WR-09: сетевая ошибка, 401/403 (сессия истекла — обновите
+//     страницу) и фолбэк с HTTP-кодом разделены;
+//   conflictText(result, note) — единый шаблон 409 (WR-02): судьба действия
+//     пользователя названа явно («не выполнено — повторите»);
 //   apiCall(apiFetch, path, init) — JSON-конверт {ok, status, data, networkError}
 //     (Content-Type: application/json для не-FormData тел, безопасный parse);
 //   createRevStore() — единый источник истины ревизии проекта (base_rev
@@ -10,18 +14,27 @@
 //
 // Таймауты/AbortController и SSE-переподключение живут в app.js: apiFetch —
 // единственная точка injections в панели, поэтому отмена по таймауту
-// покрывает все панели без их участия. Текст errorText НЕ менялся —
-// пользовательские строки и e2e-контракт сохранены (правки текстов — шаг F3).
+// покрывает все панели без их участия. F3: текст errorText переведён на
+// понятные русские формулировки (правки WR-01..WR-18 сверены с e2e-контрактом).
 
 (() => {
-  // errorText — прежняя семантика шести копий: сетевая ошибка → префикс
-  // «Сетевая ошибка: », затем серверное поле error, иначе fallback + HTTP-код.
+  // errorText — единый маппер ошибок (F3/WR-01/WR-09): сетевая ошибка —
+  // отдельно; серверное поле error (уже санитизировано на границе API) —
+  // следующим; 401/403 (plain-text тело, data=null) — сессия истекла;
+  // остальное — fallback + HTTP-код.
   function errorText(result, fallback) {
     if (result.networkError) return `Сетевая ошибка: ${result.networkError}`;
     const msg = result.data && typeof result.data.error === "string" ? result.data.error : "";
     if (msg) return msg;
+    if (result.status === 401 || result.status === 403) {
+      return `Сессия истекла или токен не принят — обновите страницу (HTTP ${result.status}).`;
+    }
     return `${fallback} (HTTP ${result.status})`;
   }
+
+  // conflictText — единый шаблон 409 (WR-02): действие пользователя НЕ
+  // применено, это названо явно; note — судьба несохранённых данных
+  // («введённый текст не сохранён», «несохранённые правки сброшены…»).
 
   // apiCall — запрос через apiFetch (X-SF-Token проставляет app.js).
   // JSON-тело получает явный Content-Type; для FormData заголовки НЕ
@@ -102,5 +115,11 @@
       : 0;
   }
 
-  window.SFCore = { errorText, apiCall, createRevStore, conflictRev };
+  function conflictText(result, note) {
+    const cur = conflictRev(result);
+    const base = cur > 0 ? `Данные обновлены до ревизии ${cur}.` : "Данные обновлены.";
+    return `${base} Ваше действие не выполнено${note ? `, ${note}` : ""} — повторите его.`;
+  }
+
+  window.SFCore = { errorText, conflictText, apiCall, createRevStore, conflictRev };
 })();

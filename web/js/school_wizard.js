@@ -1,7 +1,7 @@
 // school_wizard.js — SiteForge Go (Шаг 22b): мастер профиля онлайн-школы
 // (steps/22_school_wizard_audit_ui.md). Форма профиля (название, слоган,
 // курсы, возраст, тарифы, педагоги, контакты, юрлица) с загрузкой .md-профиля
-// и кнопкой «Обезличить и заполнить сайт» (фоновая задача jobs.Runner с
+// и кнопкой «Очистить от донора и заполнить сайтом» (фоновая задача jobs.Runner с
 // отменой через POST /api/jobs/{id}/cancel). Завершение задачи отслеживается
 // по SSE-потоку app.js (onJobEvent): после job.succeeded — перечитывание
 // сводки аудита и reloadPreview.
@@ -121,7 +121,7 @@
       "textarea",
       "wiz-courses",
     );
-    const [ageWrap, ageInput] = field("Возраст", "input", "wiz-age");
+    const [ageWrap, ageInput] = field("Возраст учеников", "input", "wiz-age");
     const [pricingWrap, pricingInput] = field(
       "Тарифы (по строке на тариф)",
       "textarea",
@@ -137,7 +137,7 @@
       "textarea",
       "wiz-contacts",
     );
-    const [legalWrap, legalInput] = field("Юрлица", "input", "wiz-legal");
+    const [legalWrap, legalInput] = field("Юридические лица", "input", "wiz-legal");
     box.append(
       nameWrap,
       sloganWrap,
@@ -170,9 +170,11 @@
     mdInput.setAttribute("aria-label", "Загрузить .md-профиль");
     mdInput.addEventListener("change", () => void uploadMd());
     el.controls.push(mdInput);
-    const anonBtn = make("button", "insp-btn", "Обезличить и заполнить сайт");
+    const anonBtn = make("button", "insp-btn", "Очистить от донора и заполнить сайтом");
     anonBtn.type = "button";
     anonBtn.id = "wiz-anon-btn";
+    // WR-14: «обезличить» — непрозрачный глагол;tooltip называет последствие.
+    anonBtn.title = "Данные донора будут заменены данными вашего профиля школы";
     anonBtn.addEventListener("click", () => void startAnonymize());
     const cancelBtn = make("button", "insp-btn insp-btn-danger", "Отменить задачу");
     cancelBtn.type = "button";
@@ -245,7 +247,7 @@
     setStatus(".md-профиль загружен, поля формы заполнены.", "ok");
   }
 
-  // --- Задача «Обезличить и заполнить сайт» --------------------------------------
+  // --- Задача «Очистить от донора и заполнить сайтом» ---------------------------
 
   async function startAnonymize() {
     if (currentProject === "" || busy) return;
@@ -257,8 +259,12 @@
       return;
     }
     if (result.status === 503) {
-      // LLM-слоты не настроены: обезличивание без LLM недоступно, UI не падает.
-      setStatus(SFCore.errorText(result, "Обезличивание недоступно (нет LLM)"), "err");
+      // ИИ-слоты не настроены: очистка от донора без ИИ недоступна, UI не падает
+      // (серверный текст уже содержит действие — WR-08).
+      setStatus(
+        SFCore.errorText(result, "Очистка от донора недоступна: не настроена модель ИИ."),
+        "err",
+      );
       return;
     }
     if (!result.ok) {
@@ -271,7 +277,8 @@
       return;
     }
     el.cancelBtn.disabled = false;
-    setStatus(`Задача обезличивания запущена: ${activeJobId}.`, "");
+    // WR-14: сырой job_id в пользовательском статусе не показываем.
+    setStatus("Задача запущена.", "");
   }
 
   async function cancelJob() {
@@ -318,8 +325,9 @@
       const canceled = ev.type === "job.canceled";
       setStatus(
         canceled
-          ? "Задача обезличивания отменена."
-          : `Задача остановлена: ${ev.message || "ошибка"}`,
+          ? "Задача отменена."
+          : // WR-04: ошибка не смешивается с штатной отменой.
+            `Задача завершилась ошибкой: ${ev.message || "ошибка"}`,
         "warn",
       );
     }
@@ -336,7 +344,11 @@
       config.rev && typeof config.rev.get === "function" ? config.rev : SFCore.createRevStore();
     if (!buildUI()) return;
     if (currentProject === "") {
-      setStatus("Проект не подключён — мастер школы недоступен.", "");
+      // WR-05: единая формулировка — причина и действие, не только «недоступно».
+      setStatus(
+        "Проект не подключён — редактирование недоступно. Откройте страницу с ?project=<имя> или выберите проект в тулбаре.",
+        "",
+      );
       return;
     }
     void loadProfile();

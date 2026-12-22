@@ -13,7 +13,7 @@ package e2e
 //     SF_STATE_RESULT проверяется через #splitview-state-result (только
 //     textContent) и живой DOM внутри working-iframe (классы sf-open/
 //     sf-active, которые выставляет sf-runtime после клика инжектора);
-//  3. «Визуальная проверка» (#splitview-diff-btn) → POST
+//  3. «Сравнить версии» (#splitview-diff-btn) → POST
 //     /api/projects/{p}/visual-diff: проценты по 1440/768/390 и секции
 //     в #splitview-diff-results + бейдж #splitview-diff-badge (OK —
 //     фикстура даёт намеренное расхождение 40×20 px, < 1% площади);
@@ -357,8 +357,8 @@ func TestStep23SplitView(t *testing.T) {
 
 	// 1. Цепочка «токен → ping → SSE» установлена; iframe превью подключён к
 	// точному previewOrigin; мост готов.
-	waitFor(30*time.Second, "бейдж API: ok", func() bool {
-		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: ok")
+	waitFor(30*time.Second, "бейдж API: подключено", func() bool {
+		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: подключено")
 	})
 	waitFor(30*time.Second, "iframe.src == точный previewOrigin", func() bool {
 		return domText(`document.getElementById("preview").getAttribute("src")`) == previewOrigin+"/"
@@ -368,8 +368,8 @@ func TestStep23SplitView(t *testing.T) {
 	})
 
 	// 2. Вкладка Split-View: конфигурация загружена, донор доступен.
-	waitFor(30*time.Second, "статус Split-View: загружен", func() bool {
-		return domText(`document.getElementById("splitview-status").textContent`) == "Split-View: загружен"
+	waitFor(30*time.Second, "статус сравнения: загружено", func() bool {
+		return domText(`document.getElementById("splitview-status").textContent`) == "Сравнение «ДО / ПОСЛЕ»: загружено"
 	})
 	if got := domText(`document.getElementById("splitview-donor-warning").hidden`); got != "true" {
 		t.Errorf("#splitview-donor-warning hidden = %q, хочу true (donor_available=true)", got)
@@ -406,13 +406,13 @@ func TestStep23SplitView(t *testing.T) {
 	// STATE_BUTTONS split_view.js и ответ инжектора (found=true всегда:
 	// фикстура содержит все три состояния).
 	states := []struct{ button, result, liveDOM string }{
-		{"burger", "Бургер: состояние найдено, активно",
+		{"burger", "Бургер: найдено, активно",
 			`String(document.getElementById("sf-menu").classList.contains("sf-open"))`},
-		{"tabs", "Табы: состояние найдено, активно",
+		{"tabs", "Табы: найдено, активно",
 			`String(document.querySelector('[data-sf-tabpanel="t1"]').classList.contains("sf-active"))`},
-		{"modal", "Модалка: состояние найдено, активно",
+		{"modal", "Модальное окно: найдено, активно",
 			`String(document.getElementById("sf-modal-1").classList.contains("sf-open"))`},
-		{"reset", "Сброс: состояние найдено, не активно",
+		{"reset", "Сброс: найдено, не активно",
 			`String(!document.querySelector(".sf-open") && !document.querySelector("[data-sf-tabpanel].sf-active"))`},
 	}
 	for _, width := range []int{1440, 768, 390} {
@@ -468,7 +468,7 @@ func TestStep23SplitView(t *testing.T) {
 			t.Errorf("#splitview-diff-results без ширины %q: %q", w, results)
 		}
 	}
-	if !strings.Contains(results, "Секция (") {
+	if !strings.Contains(results, "Секция ") {
 		t.Errorf("#splitview-diff-results без секций: %q", results)
 	}
 

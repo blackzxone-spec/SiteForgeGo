@@ -4,15 +4,15 @@ package e2e
 // школы и панель аудита с живым индикатором Deploy Gate в headless Brave
 // (go-rod + $SITEFORGE_BROWSER):
 //  1. загрузка .md-профиля (#wiz-md-input) → поля формы заполнены;
-//  2. «Обезличить и заполнить сайт» (#wiz-anon-btn) → фоновая задача
+//  2. «Очистить от донора и заполнить сайтом» (#wiz-anon-btn) → фоновая задача
 //     jobs.Runner, завершение по SSE → #wiz-status ok, превью перезагружено
 //     (?sf_rev), новый текст виден в DOM iframe, facts обезличенного блока
 //     подтверждены (блокеры Gate уменьшились);
 //  3. стартовый #deploy-gate: badge err «не готов», ненулевые блокеры
 //     #audit-gate (факты/ассеты/ссылки);
-//  4. мутации панели аудита: замена факта («Заменить на наше» + window.prompt
-//     через явный stub с восстановлением), удаление блока другого факта
-//     («Удалить блок»), фильтр #audit-assets-filter (donor_unverified),
+//  4. мутации панели аудита: замена факта («Заменить текстом школы» + window.prompt
+//     через явный stub с восстановлением), удаление другого факта
+//     («Удалить факт»), фильтр #audit-assets-filter (donor_unverified),
 //     1-клик замена фото валидным PNG (#audit-assets-list + multipart),
 //     обработка внешней ссылки («Заменить» + stub prompt с http/https URL);
 //  5. живой пересчёт #deploy-gate в badge ok «готов» (0 блокеров);
@@ -472,8 +472,8 @@ func TestStep22WizardAudit(t *testing.T) {
 
 	// 1. Цепочка «токен → ping → SSE» установлена; iframe подключён к точному
 	// previewOrigin и загрузил фикстуру; мост готов.
-	waitFor(30*time.Second, "бейдж API: ok", func() bool {
-		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: ok")
+	waitFor(30*time.Second, "бейдж API: подключено", func() bool {
+		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: подключено")
 	})
 	waitFor(30*time.Second, "iframe.src == точный previewOrigin", func() bool {
 		return domText(`document.getElementById("preview").getAttribute("src")`) == previewOrigin+"/"
@@ -541,8 +541,8 @@ func TestStep22WizardAudit(t *testing.T) {
 	if err := anonBtn.Click(proto.InputMouseButtonLeft, 1); err != nil {
 		t.Fatalf("клик #wiz-anon-btn: %v", err)
 	}
-	waitFor(60*time.Second, "задача обезличивания запущена", func() bool {
-		return strings.Contains(domText(`document.getElementById("wiz-status").textContent`), "Задача обезличивания запущена")
+	waitFor(60*time.Second, "задача запущена", func() bool {
+		return strings.Contains(domText(`document.getElementById("wiz-status").textContent`), "Задача запущена")
 	})
 	waitFor(60*time.Second, "задача обезличивания завершена (SSE job.succeeded)", func() bool {
 		s := domText(`document.getElementById("wiz-status").textContent`)
@@ -569,16 +569,16 @@ func TestStep22WizardAudit(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	shot("step22-wizard-1440x900.png")
 
-	// 6. Замена факта: «Заменить на наше» + stub prompt.
+	// 6. Замена факта: «Заменить текстом школы» + stub prompt.
 	setPromptReply("Наша лицензия Л035-002")
 	doMutation("замена факта sf-fact-001", func() bool {
 		return strings.Contains(domText(`document.getElementById("audit-facts-list").textContent`), "Наша лицензия Л035-002")
-	}, func() { clickAudit("audit-facts-list", "sf-fact-001", "Заменить на наше") })
+	}, func() { clickAudit("audit-facts-list", "sf-fact-001", "Заменить текстом школы") })
 
-	// 7. Удаление блока другого факта: «Удалить блок» (sf-fact-002).
+	// 7. Удаление другого факта: «Удалить факт» (sf-fact-002).
 	doMutation("удаление факта sf-fact-002", func() bool {
 		return !strings.Contains(domText(`document.getElementById("audit-facts-list").textContent`), "sf-fact-002")
-	}, func() { clickAudit("audit-facts-list", "sf-fact-002", "Удалить блок") })
+	}, func() { clickAudit("audit-facts-list", "sf-fact-002", "Удалить факт") })
 
 	// 8. Фильтр donor_unverified активен по умолчанию; галерея донорских
 	// ассетов отображает путь ассета.
@@ -620,8 +620,8 @@ func TestStep22WizardAudit(t *testing.T) {
 		return domText(`document.getElementById("deploy-gate").textContent`) == "готов" &&
 			domText(`document.getElementById("deploy-gate").className`) == "badge ok"
 	})
-	if got := domText(`document.getElementById("audit-gate").textContent`); got != "Deploy Gate: готов" {
-		t.Errorf("#audit-gate = %q, хочу «Deploy Gate: готов»", got)
+	if got := domText(`document.getElementById("audit-gate").textContent`); got != "Deploy Gate: готов — проверены факты/ассеты/ссылки аудита; формы и бренд-скан проверяет сборка." {
+		t.Errorf("#audit-gate = %q, хочу «Deploy Gate: готов — проверены факты/ассеты/ссылки аудита; формы и бренд-скан проверяет сборка.»", got)
 	}
 
 	// 12. Скриншот панели аудита в готовом состоянии.

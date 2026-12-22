@@ -113,7 +113,7 @@
     const diff = make("div", "insp-diff");
     diff.id = "insp-diff";
     diff.hidden = true;
-    diff.append(make("div", "insp-title", "Diff: Было / Стало"));
+    diff.append(make("div", "insp-title", "Сравнение: Было / Стало"));
     const beforePane = make("pre", "insp-diff-text");
     beforePane.id = "insp-diff-before";
     const afterPane = make("pre", "insp-diff-text");
@@ -309,7 +309,12 @@
       } else if (warning && warning.kind === "asset_unverified") {
         item.textContent = `Донорский ассет без подтверждения: ${warning.path || ""}`;
       } else {
-        item.textContent = JSON.stringify(warning);
+        // Неизвестный вид предупреждения — текстовая сводка, не JSON-дамп.
+        const text =
+          warning && typeof warning === "object"
+            ? warning.text || warning.path || ""
+            : String(warning ?? "");
+        item.textContent = `Предупреждение: ${warning?.kind || "неизвестно"}${text ? `: ${text}` : ""}`;
       }
       el.warnings.append(item);
     }
@@ -480,14 +485,16 @@
       return;
     }
     if (result.status === 409) {
-      handleConflict(result, "Патч устарел — сформируйте правку заново.");
+      handleConflict(result, "Сформируйте правку заново.");
       return;
     }
     setStatus(SFCore.errorText(result, "Не удалось применить патч"), "err");
   }
 
   // handleConflict — 409 Conflict: обновить ревизию из current_rev и показать
-  // понятное предупреждение; Diff закрывается (патч больше не актуален).
+  // понятное предупреждение (WR-01: без тавтологии «Конфликт ревизий (409):» +
+  // служебный префикс пакета — серверный текст уже человеческий);
+  // Diff закрывается (патч больше не актуален).
   function handleConflict(result, note) {
     const cur = SFCore.conflictRev(result);
     if (cur > 0) {
@@ -496,11 +503,7 @@
     }
     closeDiff();
     updateButtons();
-    const detail = SFCore.errorText(result, "base_rev устарел");
-    setStatus(
-      `Конфликт ревизий (409): ${detail}. ${note} Актуальная ревизия: ${cur > 0 ? cur : "неизвестна"}.`,
-      "warn",
-    );
+    setStatus(`${SFCore.errorText(result, "Ревизия устарела.")} ${note}`, "warn");
     void refreshBlockIfSelected();
   }
 
@@ -573,7 +576,11 @@
       return;
     }
     if (result.status === 413) {
-      setStatus("Изображение превышает лимит 8 MiB — загрузите файл меньшего размера.", "err");
+      // WR-18: лимит называет сервер (человекочитаемые единицы); фолбэк — без числа.
+      setStatus(
+        "Размер изображения превышает допустимый лимит — загрузите файл меньшего размера.",
+        "err",
+      );
       return;
     }
     setStatus(SFCore.errorText(result, "Не удалось загрузить изображение"), "err");
@@ -596,7 +603,7 @@
         renderBlockInfo();
         renderWarnings([]);
         updateButtons();
-        setStatus("Блок удалён. При необходимости откатите действие через Undo.", "ok");
+        setStatus("Блок удалён. При необходимости отмените действие кнопкой «Отменить».", "ok");
         return;
       }
       updateButtons();
@@ -613,7 +620,11 @@
       return;
     }
     if (result.status === 413) {
-      setStatus("Изображение превышает лимит 8 MiB — загрузите файл меньшего размера.", "err");
+      // WR-18: лимит называет сервер; фолбэк — без захардкоженного числа.
+      setStatus(
+        "Размер изображения превышает допустимый лимит — загрузите файл меньшего размера.",
+        "err",
+      );
       return;
     }
     setStatus(SFCore.errorText(result, "Действие не выполнено"), "err");
@@ -633,15 +644,15 @@
       updateRevDisplay();
       updateButtons();
       reloadPreview(rev);
-      setStatus(`Откат выполнен: ревизия ${rev}.`, "ok");
+      setStatus(`Действие отменено: ревизия ${rev}.`, "ok");
       await refreshBlockIfSelected();
       return;
     }
     if (result.status === 409) {
-      handleConflict(result, "Откат невозможен — обновите состояние и повторите.");
+      handleConflict(result, "Обновите состояние и повторите.");
       return;
     }
-    setStatus(SFCore.errorText(result, "Откат не выполнен"), "err");
+    setStatus(SFCore.errorText(result, "Отмена не выполнена"), "err");
   }
 
   async function doRedo() {
@@ -656,12 +667,12 @@
       updateRevDisplay();
       updateButtons();
       reloadPreview(rev);
-      setStatus(`Повтор выполнен: ревизия ${rev}.`, "ok");
+      setStatus(`Действие повторено: ревизия ${rev}.`, "ok");
       await refreshBlockIfSelected();
       return;
     }
     if (result.status === 409) {
-      handleConflict(result, "Повторить нечего — выберите действие заново.");
+      handleConflict(result, "Выберите действие заново.");
       return;
     }
     setStatus(SFCore.errorText(result, "Повтор не выполнен"), "err");
@@ -695,7 +706,10 @@
       redoAvailable = false;
       updateRevDisplay();
       updateButtons();
-      setStatus("Проект не подключён — правка блоков недоступна.", "");
+      setStatus(
+        "Проект не подключён — редактирование недоступно. Откройте страницу с ?project=<имя> или выберите проект в тулбаре.",
+        "",
+      );
       return;
     }
     void loadBlock(blockId);
