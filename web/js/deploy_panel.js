@@ -144,10 +144,11 @@
     buttons.push(buildBtn);
     buildBox.append(buildDomain.label, draftLabel, buildBtn);
 
-    // Секция 2: список блокеров Gate сборки.
+    // Секция 2: список блокеров Gate сборки (F5/VIS-08: карточки вместо
+    // ul с длинными строками — категория/мета/причина/пример отдельными строками).
     const blockersWrap = make("div", "insp-block");
     blockersWrap.append(make("h2", "insp-title", "Блокеры Gate")); // F4/AA-02
-    const blockers = make("ul", "insp-warnings");
+    const blockers = make("div", "gate-list");
     blockers.id = "deploy-blockers";
     blockersWrap.append(blockers);
     el.blockers = blockers;
@@ -256,52 +257,50 @@
       );
       el.blockers.append(
         make(
-          "li",
-          "",
+          "div",
+          "gate-card gate-card-summary",
           `Блокеры: всего ${total}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}.`,
         ),
       );
     }
     for (const b of list) {
       if (!b || typeof b !== "object") continue;
+      // F5/VIS-08: каждый блокер — отдельная карточка: категория, мета-строка
+      // (файл/блок/×N), причина и пример — разными строками; ID блоков в
+      // агрегированной группе остаются кликабельными (переход к блоку, UX-06).
+      const card = make("div", "gate-card");
+      card.append(make("div", "insp-title", blockerCategory(b.category)));
+      const count = Number(b.count) > 1 ? ` · ×${b.count}` : "";
+      card.append(
+        make(
+          "div",
+          "gate-card-meta",
+          `${b.file || ""}${b.block_id ? ` · ${b.block_id}` : ""}${count}`,
+        ),
+      );
+      card.append(make("div", "", b.reason || ""));
       if (Array.isArray(b.sample_block_ids)) {
-        // Агрегированная группа: «×N» и выборка ID блоков — кликабельны.
-        const li = make("li", "");
-        li.textContent = `${blockerCategory(b.category)}: ${b.file || ""} — ${b.reason || ""} (×${b.count || 0}; блоки: `;
-        const ids = make("span", "block-label");
-        b.sample_block_ids.forEach((id, i) => {
-          if (i > 0) ids.append(document.createTextNode(", "));
+        const ids = make("div", "insp-controls");
+        for (const id of b.sample_block_ids) {
           const link = make("button", "insp-btn", id);
           link.type = "button";
           link.addEventListener("click", () => jumpToBlock(id));
           ids.append(link);
-        });
-        const fragment = b.sample_fragment ? `) — пример: «${b.sample_fragment}»` : ")";
-        li.append(ids, document.createTextNode(fragment));
-        el.blockers.append(li);
-        continue;
+        }
+        card.append(ids);
       }
-      const block = b.block_id ? ` ${b.block_id}` : "";
-      const fragment = b.fragment ? ` — ${b.fragment}` : "";
-      el.blockers.append(
-        make(
-          "li",
-          "",
-          `${blockerCategory(b.category)}: ${b.file || ""}${block}: ${b.reason || ""}${fragment}`,
-        ),
-      );
+      const fragment = b.sample_fragment || b.fragment;
+      if (fragment) card.append(make("div", "gate-card-meta", `пример: «${fragment}»`));
+      el.blockers.append(card);
     }
     if (info.truncated === true) {
-      const li = make(
-        "li",
-        "insp-status insp-status-warn",
-        "Список сокращён — показаны не все блокеры.",
-      );
+      const card = make("div", "gate-card gate-card-warn");
+      card.append(make("span", "", "Список сокращён — показаны не все блокеры."));
       const fullBtn = make("button", "insp-btn", "Полный список");
       fullBtn.type = "button";
       fullBtn.addEventListener("click", () => void onBuild(true));
-      li.append(document.createTextNode(" "), fullBtn);
-      el.blockers.append(li);
+      card.append(fullBtn);
+      el.blockers.append(card);
     }
     el.blockersWrap.hidden = false;
   }

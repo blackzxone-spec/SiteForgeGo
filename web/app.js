@@ -155,6 +155,16 @@ const previewIframe = document.getElementById("preview");
 let previewOriginCache = "";
 function reloadPreviewIframe(rev) {
   if (previewOriginCache === "") return;
+  // F5/IX-16: при перезагрузке кадра selections сбрасывается — старое
+  // «Выбран …» с классом .selected больше не висит над новым кадром
+  // (новый выбор придёт свежим SF_SELECT после перезагрузки).
+  const selectEl = document.getElementById("select-block");
+  const hoverEl = document.getElementById("hover-block");
+  if (selectEl) {
+    selectEl.textContent = "—";
+    selectEl.classList.remove("selected");
+  }
+  if (hoverEl) hoverEl.textContent = "—";
   previewIframe.src = `${previewOriginCache}/?sf_rev=${encodeURIComponent(String(rev))}`;
 }
 

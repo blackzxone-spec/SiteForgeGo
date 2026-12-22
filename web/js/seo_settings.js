@@ -78,7 +78,7 @@
     el.status = make("span", "badge", "SEO: загрузка…");
     el.status.id = "seo-status";
     el.status.setAttribute("role", "status"); // F4/AA-03: live-область статуса
-    el.reloadBtn = make("button", "", "Обновить");
+    el.reloadBtn = make("button", "insp-btn", "Обновить"); // F5/VIS-01
     el.reloadBtn.id = "seo-reload-btn";
     el.reloadBtn.type = "button";
     el.reloadBtn.addEventListener("click", () => void loadSEO());
@@ -90,7 +90,7 @@
     root.appendChild(el.pages);
 
     const saveRow = make("div", "splitview-row");
-    el.saveBtn = make("button", "", "Сохранить SEO");
+    el.saveBtn = make("button", "insp-btn", "Сохранить SEO"); // F5/VIS-01
     el.saveBtn.id = "seo-save-btn";
     el.saveBtn.type = "button";
     el.saveBtn.addEventListener("click", () => void saveSEO());
@@ -108,7 +108,7 @@
     // Панель настроек ИИ: загрузка — только по явному действию пользователя.
     root.appendChild(make("h2", "insp-title", "Настройки слотов ИИ")); // F4/AA-02
     const aiRow = make("div", "splitview-row");
-    el.aiLoadBtn = make("button", "", "Загрузить настройки ИИ");
+    el.aiLoadBtn = make("button", "insp-btn", "Загрузить настройки ИИ"); // F5/VIS-01
     el.aiLoadBtn.id = "ai-load-btn";
     el.aiLoadBtn.type = "button";
     el.aiLoadBtn.addEventListener("click", () => void loadAISettings());
@@ -124,7 +124,7 @@
     el.aiSlots = make("div", "seo-ai-slots");
     el.aiSlots.id = "ai-slots";
     root.appendChild(el.aiSlots);
-    el.aiSaveBtn = make("button", "", "Сохранить настройки ИИ");
+    el.aiSaveBtn = make("button", "insp-btn", "Сохранить настройки ИИ"); // F5/VIS-01
     el.aiSaveBtn.id = "ai-save-btn";
     el.aiSaveBtn.type = "button";
     el.aiSaveBtn.addEventListener("click", () => void saveAISettings());
@@ -193,6 +193,13 @@
         box.appendChild(lab);
       }
       el.pages.appendChild(box);
+    }
+    // F5/VIS-09: пустое состояние списка страниц — явная подсказка вместо
+    // пустого блока (сохранение при pages.length===0 и так предупреждает).
+    if (list.length === 0) {
+      el.pages.appendChild(
+        make("div", "empty-state", "Страниц нет — выполните захват сайта или обновите сводку."),
+      );
     }
   }
 
@@ -329,7 +336,7 @@
 
     // Список моделей (POST /api/ai/models) + проверка соединения (POST /api/ai/test).
     const modelsRow = make("div", "insp-controls");
-    const modelsBtn = make("button", "", "Загрузить модели");
+    const modelsBtn = make("button", "insp-btn", "Загрузить модели"); // F5/VIS-01
     modelsBtn.id = `ai-${safe}-models-btn`;
     modelsBtn.type = "button";
     const models = document.createElement("select");
@@ -338,7 +345,7 @@
     models.setAttribute("aria-label", `Модели слота ${name}`);
     modelsRow.append(modelsBtn, models);
     box.appendChild(modelsRow);
-    const testBtn = make("button", "", "Проверить соединение");
+    const testBtn = make("button", "insp-btn", "Проверить соединение"); // F5/VIS-01
     testBtn.id = `ai-${safe}-test-btn`;
     testBtn.type = "button";
     box.appendChild(testBtn);

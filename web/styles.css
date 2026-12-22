@@ -29,6 +29,7 @@ body {
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
+  line-height: 1.45; /* F5/VIS-10: единый межстрочный интервал каркаса. */
 }
 
 /* F4/AA-12: 100dvh через @supports (fallback-порядок без дубля свойства в
@@ -75,6 +76,12 @@ body {
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   white-space: nowrap;
+}
+
+/* F5/VIS-12: элементы тулбара не сжимаются — одна строка без схлопывания
+   селектов и бейджей; на узких экранах тулбар прокручивается (overflow-x). */
+.toolbar > * {
+  flex-shrink: 0;
 }
 
 .brand {
@@ -238,19 +245,23 @@ body {
   border-left: 1px solid var(--border);
 }
 
+/* F5/VIS-03: табы строго в одну строку — без переноса; при нехватке
+   ширины (панель 360px, 5 табов) строка прокручивается горизонтально. */
 .tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
   border-bottom: 1px solid var(--border);
 }
 
 .tab {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
+  white-space: nowrap;
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
   color: var(--text-muted);
-  padding: 8px 6px;
+  padding: 8px 8px;
   font: inherit;
   font-size: 13px;
   cursor: pointer;
@@ -441,11 +452,10 @@ body {
   color: var(--text);
 }
 
+/* F5/IX-16: .selected — только зелёный цвет текста; рамка-«кнопка» снята
+   (класс остаётся маркером выбора для тестов, see step20 e2e). */
 .block-label.selected {
   color: var(--ok);
-  outline: 1px solid var(--ok);
-  border-radius: 4px;
-  padding: 0 4px;
 }
 
 /* --- Шаг 21b: панель правки блока (web/js/inspector.js) --------------------- */
@@ -458,7 +468,7 @@ body {
 
 .insp-block {
   display: grid;
-  gap: 6px;
+  gap: 8px; /* F5/VIS-11: единая сетка отступов 8px. */
   padding: 10px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -558,6 +568,11 @@ h3.insp-title {
 .insp-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* F5/VIS-12: единый hover всех кнопок панелей (ранее только тулбар). */
+.insp-btn:not(:disabled):hover {
+  border-color: var(--accent);
 }
 
 .insp-btn-danger {
@@ -663,11 +678,33 @@ h3.insp-title {
   align-items: flex-start;
   overflow-x: auto;
 }
-.splitview-frames iframe {
+/* F5/VIS-04/UX-07: каждый кадр — подписи «ДО/ПОСЛЕ» и обёртка с масштабированием
+   (transform: scale у iframe, origin top-left); режим 1:1 — естественная
+   ширина и прокрутка контейнера. */
+.splitview-frame-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.splitview-caption {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.splitview-frame-box {
+  overflow: hidden;
   border: 1px solid var(--border);
   background: #fff;
+}
+.splitview-frame-box iframe {
+  border: 0;
   height: 420px;
-  flex: 0 0 auto;
+  transform-origin: 0 0;
+}
+.splitview-scale-btn {
+  margin: 0 0 8px;
 }
 .splitview-warning {
   color: var(--warn);
@@ -750,6 +787,81 @@ h3.insp-title {
   display: flex;
   gap: 8px;
   margin-top: 12px;
+}
+
+/* --- F5/VIS-08: карточки блокеров Deploy Gate (панель деплоя) ------------- */
+.gate-list {
+  display: grid;
+  gap: 6px;
+}
+.gate-card {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--err);
+  border-radius: 6px;
+}
+.gate-card-summary,
+.gate-card-warn {
+  border-left-color: var(--warn);
+}
+.gate-card-summary {
+  color: var(--text-muted);
+}
+.gate-card-meta {
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* --- F5/VIS-09: пустые состояния списков (аудит, SEO-страницы) ------------ */
+.empty-state {
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 6px 2px;
+}
+
+/* --- F5/VIS-13/14: чекбоксы и подписи-строки с чекбоксом ------------------ */
+input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* --- F5/UX-08: инлайн-замена (вместо window.prompt) в строках аудита ------ */
+.inline-replace {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+.inline-replace-input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+/* --- F5/AA-14: плотность на 2K — широкие экраны получают просторнее
+   инспектор и крупнее базовый шрифт (сетка 360px — под Full HD). --- */
+@media (min-width: 1920px) {
+  body {
+    font-size: 15px;
+  }
+  .workspace {
+    grid-template-columns: 1fr 420px;
+  }
+  .toolbar {
+    padding: 0 20px;
+    gap: 16px;
+  }
 }
 
 /* --- F4/AA-10: prefers-reduced-motion — отключение анимаций (max-width

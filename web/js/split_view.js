@@ -29,6 +29,7 @@
   let donorPath = "/__sf-donor/";
   let workingPath = "/";
   let activeWidth = 1440;
+  let fitWidth = true; // F5/UX-07: масштаб «по ширине панели» (переключается на 1:1)
   let busyGate = null; // F4/IX-17: проектный лок из app.js (init config.busy)
   let gateHeld = false; // лок захвачен именно этой панелью
   let busy = false; // F4/IX-03: защита от повторного входа visual-diff
@@ -48,6 +49,8 @@
   ];
   const DIFF_WIDTHS = [1440, 768, 390];
   const MAX_DIFF_PERCENT = 15;
+  const FRAME_HEIGHT = 420; // высота кадра в px (зеркалит styles.css)
+  const FRAMES_GAP = 8; // зазор между кадрами (зеркалит styles.css)
 
   function make(tag, className, text) {
     const node = document.createElement(tag);
@@ -103,8 +106,24 @@
     }
     root.appendChild(widths);
 
+    // F5/UX-07: переключатель масштаба — «по ширине» (оба кадра равномерно
+    // вписываются в панель) либо 1:1 (естественная ширина + прокрутка).
+    el.scaleBtn = make("button", "insp-btn splitview-scale-btn", "Масштаб: по ширине");
+    el.scaleBtn.type = "button";
+    el.scaleBtn.id = "splitview-scale-btn";
+    el.scaleBtn.setAttribute("aria-pressed", "true");
+    el.scaleBtn.addEventListener("click", () => {
+      fitWidth = !fitWidth;
+      el.scaleBtn.textContent = fitWidth ? "Масштаб: по ширине" : "Масштаб: 1:1";
+      el.scaleBtn.setAttribute("aria-pressed", String(fitWidth));
+      applyScale();
+    });
+    root.appendChild(el.scaleBtn);
+
     // Два синхронных кадра: донор — статика (БЕЗ allow-scripts), рабочая
     // копия — с allow-scripts (injector.js состояний sf-runtime).
+    // F5/VIS-04: у каждого кадра видимая подпись «ДО/ПОСЛЕ» (ранее была
+    // только title-атрибут iframe — невидимая глазу).
     const frames = make("div", "splitview-frames");
     // F4/AA-08: контейнер горизонтальной прокрутки фокусируем и прокручивается
     // стрелками ←/→ (иначе клавиатурная прокрутка достижима только «через» iframe).
@@ -116,6 +135,15 @@
       event.preventDefault();
       frames.scrollLeft += event.key === "ArrowRight" ? 64 : -64;
     });
+    el.frames = frames;
+    function frameWrap(caption, iframe) {
+      const wrap = make("div", "splitview-frame-wrap");
+      wrap.appendChild(make("div", "splitview-caption", caption));
+      const box = make("div", "splitview-frame-box");
+      box.appendChild(iframe);
+      wrap.appendChild(box);
+      return [wrap, box];
+    }
     el.donorFrame = document.createElement("iframe");
     el.donorFrame.id = "splitview-donor-frame";
     el.donorFrame.title = "ДО (Донор)";
@@ -124,14 +152,23 @@
     el.workingFrame.id = "splitview-working-frame";
     el.workingFrame.title = "ПОСЛЕ (Рабочая)";
     el.workingFrame.setAttribute("sandbox", "allow-scripts allow-same-origin");
-    frames.append(el.donorFrame, el.workingFrame);
+    const [donorWrap, donorBox] = frameWrap("ДО — донор", el.donorFrame);
+    const [workingWrap, workingBox] = frameWrap("ПОСЛЕ — рабочая копия", el.workingFrame);
+    el.donorBox = donorBox;
+    el.workingBox = workingBox;
+    frames.append(donorWrap, workingWrap);
     root.appendChild(frames);
+    // F5/UX-07: масштаб пересчитывается при любой смене размера контейнера
+    // (показ вкладки, ресайз окна/панели, в т.ч. 2K media-запрос AA-14).
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(() => applyScale()).observe(frames);
+    }
 
     // Кнопки состояний sf-runtime + строка результата (только textContent).
     const stateRow = make("div", "splitview-row");
     stateRow.id = "splitview-state-buttons";
     for (const item of STATE_BUTTONS) {
-      const btn = make("button", "", item.label);
+      const btn = make("button", "insp-btn", item.label); // F5/VIS-01: единый стиль кнопок
       btn.type = "button";
       btn.dataset.sfState = item.state;
       // Без сессионного nonce инжектор команду не примет — кнопки выключены.
@@ -147,7 +184,7 @@
 
     // Визуальная регрессия: кнопка, сводный бейдж OK/Превышен порог, таблица.
     const diffRow = make("div", "splitview-row");
-    el.diffBtn = make("button", "", "Сравнить версии");
+    el.diffBtn = make("button", "insp-btn", "Сравнить версии"); // F5/VIS-01
     el.diffBtn.id = "splitview-diff-btn";
     el.diffBtn.type = "button";
     el.diffBtn.addEventListener("click", () => void runVisualDiff());
@@ -171,6 +208,32 @@
     }
     el.donorFrame.style.width = `${width}px`;
     el.workingFrame.style.width = `${width}px`;
+    applyScale();
+  }
+
+  // applyScale — F5/UX-07: в режиме «по ширине» оба кадра равномерно
+  // масштабируются под ширину контейнера (transform: scale, origin top-left,
+  // обёртка overflow hidden); в режиме 1:1 кадры держат естественную ширину,
+  // контейнер прокручивается горизонтально.
+  function applyScale() {
+    if (!el.donorBox || !el.workingBox) return;
+    const boxes = [el.donorBox, el.workingBox];
+    const frameEls = [el.donorFrame, el.workingFrame];
+    if (!fitWidth) {
+      for (const box of boxes) {
+        box.style.width = `${activeWidth}px`;
+        box.style.height = `${FRAME_HEIGHT}px`;
+      }
+      for (const f of frameEls) f.style.transform = "";
+      return;
+    }
+    const avail = el.frames ? el.frames.clientWidth : 0;
+    const scale = avail > 0 ? Math.min(1, (avail - FRAMES_GAP) / (2 * activeWidth)) : 1;
+    for (const box of boxes) {
+      box.style.width = `${Math.floor(activeWidth * scale)}px`;
+      box.style.height = `${Math.floor(FRAME_HEIGHT * scale)}px`;
+    }
+    for (const f of frameEls) f.style.transform = scale < 1 ? `scale(${scale})` : "";
   }
 
   // --- SF_TEST_STATE / SF_STATE_RESULT (контракт injector.js, Шаг 23a) -----------
@@ -260,6 +323,17 @@
       method: "POST",
       body: JSON.stringify({ widths: DIFF_WIDTHS, max_diff_percent: MAX_DIFF_PERCENT }),
     });
+    // F5/UX-14: 409 — сравнение невозможно (нет донорской/рабочей копии):
+    // текст сервера с причиной и действием показывается как warn, бейдж
+    // остаётся нейтральным (не «Ошибка» — это не сбой, а состояние проекта).
+    if (result.status === 409) {
+      el.diffBadge.textContent = "—";
+      el.diffBadge.className = "badge";
+      el.diffResults.appendChild(
+        make("p", "insp-status insp-status-warn", SFCore.errorText(result, "Сравнение недоступно")),
+      );
+      return;
+    }
     if (!result.ok) {
       el.diffBadge.textContent = "Ошибка";
       el.diffBadge.className = "badge err";

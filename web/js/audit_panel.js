@@ -66,7 +66,9 @@
       badge.title = `Рамка индикатора: факты, ассеты и ссылки аудита; ${scope}.`;
     }
     el.gate.textContent = text;
-    el.gate.className = ready ? "insp-status insp-status-ok" : "insp-status insp-status-warn";
+    // F5/VIS-02: состояние «не готов» — тот же err-цвет, что и у бейджа
+    // тулбара (ранее рассинхрон: warn в панели против err в тулбаре).
+    el.gate.className = ready ? "insp-status insp-status-ok" : "insp-status insp-status-err";
   }
 
   // --- HTTP-обёртка (общее ядро web/js/core.js) ---------------------------------------
@@ -117,7 +119,11 @@
     filter.id = "audit-assets-filter";
     filter.checked = true;
     filter.addEventListener("change", renderAssets);
-    const filterLabel = make("label", "", "Только неподтверждённые донорские изображения");
+    const filterLabel = make(
+      "label",
+      "inline-check",
+      "Только неподтверждённые донорские изображения",
+    );
     filterLabel.prepend(filter);
     box.append(gate, reloadBtn, filterLabel);
     el.reloadBtn = reloadBtn;
@@ -159,7 +165,7 @@
       const btn = make("button", cls, label);
       btn.type = "button";
       btn.dataset.actionId = id;
-      btn.addEventListener("click", onClick);
+      btn.addEventListener("click", () => onClick(li)); // F5/UX-08: обработчик получает строку
       btns.append(btn);
     }
     li.append(info, btns);
@@ -170,12 +176,24 @@
     el.facts.textContent = "";
     const list = Array.isArray(facts) ? facts.filter((f) => f && f.kind !== "link") : [];
     if (list.length === 0) {
-      el.facts.append(make("li", "", "Чужих фактов нет."));
+      el.facts.append(make("li", "empty-state", "Чужих фактов нет."));
       return;
     }
     for (const fact of list) {
       const row = actionRow(fact.kind || "fact", fact.id || "", fact.text || "", [
-        ["Заменить текстом школы", "insp-btn", () => void replaceFact(fact)],
+        // F5/UX-08: вместо window.prompt — инлайн-поле прямо в строке факта.
+        [
+          "Заменить текстом школы",
+          "insp-btn",
+          (li) =>
+            openReplaceEditor(li, {
+              value: "",
+              placeholder: "Наш текст вместо чужого факта",
+              validate: (t) =>
+                t === "" ? "Введите текст школы — пустая замена не отправляется." : "",
+              onSubmit: (text) => submitFactReplace(fact, text),
+            }),
+        ],
         ["Удалить факт", "insp-btn insp-btn-danger", () => void deleteFact(fact.id)],
       ]);
       if (fact.verified === true) {
@@ -192,7 +210,7 @@
       (a) => a && (!onlyDonor || a.origin === "donor_unverified"),
     );
     if (list.length === 0) {
-      el.assets.append(make("li", "", "Донорских изображений нет."));
+      el.assets.append(make("li", "empty-state", "Донорских изображений нет."));
       return;
     }
     for (const asset of list) {
@@ -220,14 +238,26 @@
     el.links.textContent = "";
     const list = Array.isArray(links) ? links : [];
     if (list.length === 0) {
-      el.links.append(make("li", "", "Внешних ссылок нет."));
+      el.links.append(make("li", "empty-state", "Внешних ссылок нет."));
       return;
     }
     for (const link of list) {
       const url = typeof link.url === "string" ? link.url : "";
       const safe = /^https?:\/\//i.test(url) ? url : ""; // href — только http/https
       const row = actionRow("link", link.id || "", url, [
-        ["Заменить", "insp-btn", () => void replaceLink(link)],
+        // F5/UX-08: вместо window.prompt — инлайн-поле с текущим URL.
+        [
+          "Заменить",
+          "insp-btn",
+          (li) =>
+            openReplaceEditor(li, {
+              value: url,
+              placeholder: "https://… — абсолютный URL школы",
+              validate: (t) =>
+                /^https?:\/\/\S+$/i.test(t) ? "" : "Требуется абсолютный URL http:// или https://.",
+              onSubmit: (text) => submitLinkReplace(link, text),
+            }),
+        ],
         ["Удалить ссылку", "insp-btn insp-btn-danger", () => void deleteFact(link.id)],
       ]);
       if (safe !== "") {
@@ -241,6 +271,55 @@
     }
   }
 
+  // --- Инлайн-замена (F5/UX-08) -----------------------------------------------------------
+  // window.prompt упразднён: текст/URL вводятся в инлайн-поле строки списка.
+  // Кнопка «Заменить» в строке открывает поле, «Заменить» в поле отправляет,
+  // «Отмена» закрывает; одновременно открыто не более одного поля.
+
+  let openEditor = null;
+
+  function closeEditor() {
+    if (openEditor) openEditor.remove();
+    openEditor = null;
+  }
+
+  function openReplaceEditor(li, opts) {
+    const same = openEditor !== null && openEditor.parentElement === li;
+    closeEditor();
+    if (same) return; // Повторный клик по той же строке — закрыть поле.
+    const box = make("div", "inline-replace");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "insp-field inline-replace-input";
+    input.value = opts.value || "";
+    input.placeholder = opts.placeholder;
+    input.setAttribute("aria-label", opts.placeholder);
+    const confirm = make("button", "insp-btn", "Заменить");
+    confirm.type = "button";
+    confirm.dataset.inlineConfirm = "";
+    const cancel = make("button", "insp-btn", "Отмена");
+    cancel.type = "button";
+    const submit = () => {
+      const text = input.value.trim();
+      const err = opts.validate(text);
+      if (err !== "") {
+        setStatus(err, "warn");
+        return;
+      }
+      closeEditor();
+      void opts.onSubmit(text);
+    };
+    confirm.addEventListener("click", submit);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") submit();
+    });
+    cancel.addEventListener("click", closeEditor);
+    box.append(input, confirm, cancel);
+    li.append(box);
+    openEditor = box;
+    input.focus();
+  }
+
   // --- Мутации --------------------------------------------------------------------------
 
   async function postFact(path, body) {
@@ -251,12 +330,10 @@
     return result;
   }
 
-  async function replaceFact(fact) {
-    const text = window.prompt(`Заменить факт ${fact.id} на наш текст:`);
-    if (text === null || text.trim() === "") return;
+  async function submitFactReplace(fact, text) {
     const result = await postFact(`/facts/${encodeURIComponent(fact.id)}/replace`, {
       base_rev: revStore.get(),
-      text: text.trim(),
+      text,
     });
     if (!result) return;
     if (result.status === 409) {
@@ -287,15 +364,10 @@
     await afterMutation(`Блок ${id} удалён.`);
   }
 
-  async function replaceLink(link) {
-    const url = window.prompt(`Заменить ссылку ${link.id} на URL школы (http/https):`);
-    if (url === null || !/^https?:\/\/\S+$/i.test(url.trim())) {
-      setStatus("Требуется абсолютный URL http:// или https://.", "warn");
-      return;
-    }
+  async function submitLinkReplace(link, url) {
     const result = await postFact(`/facts/${encodeURIComponent(link.id)}/replace`, {
       base_rev: revStore.get(),
-      text: url.trim(),
+      text: url,
     });
     if (!result) return;
     if (result.status === 409) {

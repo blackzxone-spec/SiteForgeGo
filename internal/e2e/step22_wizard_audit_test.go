@@ -10,11 +10,11 @@ package e2e
 //     подтверждены (блокеры Gate уменьшились);
 //  3. стартовый #deploy-gate: badge err «не готов», ненулевые блокеры
 //     #audit-gate (факты/ассеты/ссылки);
-//  4. мутации панели аудита: замена факта («Заменить текстом школы» + window.prompt
-//     через явный stub с восстановлением), удаление другого факта
-//     («Удалить факт»), фильтр #audit-assets-filter (donor_unverified),
+//  4. мутации панели аудита: замена факта («Заменить текстом школы» +
+//     инлайн-поле строки, F5/UX-08 — window.prompt упразднён), удаление
+//     другого факта («Удалить факт»), фильтр #audit-assets-filter (donor_unverified),
 //     1-клик замена фото валидным PNG (#audit-assets-list + multipart),
-//     обработка внешней ссылки («Заменить» + stub prompt с http/https URL);
+//     обработка внешней ссылки («Заменить» + инлайн-поле с http/https URL);
 //  5. живой пересчёт #deploy-gate в badge ok «готов» (0 блокеров);
 //  6. 0 ошибок консоли/исключений и 0 ответов >= 400 (/favicon.ico —
 //     инфраструктурный, исключён).
@@ -23,8 +23,7 @@ package e2e
 // facts.json, donor_unverified в assets.json, внешняя ссылка kind=link),
 // реальные APIServer + JobsAPI + WizardAPI + InspectorAPI + PreviewServer +
 // jobs.Runner; LLM — локальный httptest-сервер OpenAI-совместимого контракта
-// (никаких внешних запросов). window.prompt перехватывается явным stub
-// (headless Brave не должен зависать на диалоге). Контрольные скриншоты
+// (никаких внешних запросов). Контрольные скриншоты
 // (1440x900) — в /tmp/siteforge-step22-shots/ (вне git).
 //
 // Занятой порт 8788 (хардкод-начальный src iframe в web/index.html) —
@@ -400,21 +399,27 @@ func TestStep22WizardAudit(t *testing.T) {
 		t.Fatalf("таймаут ожидания выражения в iframe: %s", expr)
 		return ""
 	}
-	// Явный stub window.prompt (headless Brave не должен зависать на диалоге):
-	// ответ задаётся через window.__promptReply, исходная функция сохраняется
-	// и восстанавливается в теле теста перед финальными проверками (cleanup
-	// уже не годится: контекст страницы к тому моменту отменён).
-	if _, err := page.Eval(`() => {
-		window.__origPrompt = window.prompt;
-		window.__promptReply = "";
-		window.prompt = function () { return window.__promptReply; };
-	}`); err != nil {
-		t.Fatalf("установка stub window.prompt: %v", err)
-	}
-	setPromptReply := func(reply string) {
+	// F5/UX-08: window.prompt упразднён — замена фактов/ссылок выполняется через
+	// инлайн-поле строки: клик по кнопке-триггеру открывает поле, значение
+	// пишется в input.inline-replace-input, отправка — кнопка [data-inline-confirm].
+	inlineReplace := func(listID, actionID, triggerLabel, text string) {
 		t.Helper()
-		if _, err := page.Eval(fmt.Sprintf(`() => { window.__promptReply = %q; }`, reply)); err != nil {
-			t.Fatalf("установка ответа prompt: %v", err)
+		obj, err := page.Eval(fmt.Sprintf(`() => {
+			const b = [...document.querySelectorAll("#%s button")].find(x => x.dataset.actionId === %q && x.textContent === %q);
+			if (!b) return "missing";
+			b.click();
+			const li = b.closest("li");
+			const input = li.querySelector("input.inline-replace-input");
+			if (!input) return "no-input";
+			input.value = %q;
+			li.querySelector("[data-inline-confirm]").click();
+			return "submitted";
+		}`, listID, actionID, triggerLabel, text))
+		if err != nil {
+			t.Fatalf("инлайн-замена %s [%s «%s»]: %v", listID, actionID, triggerLabel, err)
+		}
+		if obj == nil || obj.Value.Str() != "submitted" {
+			t.Fatalf("инлайн-замена %s [%s «%s»]: поле не найдено", listID, actionID, triggerLabel)
 		}
 	}
 	// clickAudit — клик по кнопке мутации панели аудита: список + data-action-id
@@ -569,11 +574,12 @@ func TestStep22WizardAudit(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	shot("step22-wizard-1440x900.png")
 
-	// 6. Замена факта: «Заменить текстом школы» + stub prompt.
-	setPromptReply("Наша лицензия Л035-002")
+	// 6. Замена факта: «Заменить текстом школы» + инлайн-поле (F5/UX-08).
 	doMutation("замена факта sf-fact-001", func() bool {
 		return strings.Contains(domText(`document.getElementById("audit-facts-list").textContent`), "Наша лицензия Л035-002")
-	}, func() { clickAudit("audit-facts-list", "sf-fact-001", "Заменить текстом школы") })
+	}, func() {
+		inlineReplace("audit-facts-list", "sf-fact-001", "Заменить текстом школы", "Наша лицензия Л035-002")
+	})
 
 	// 7. Удаление другого факта: «Удалить факт» (sf-fact-002).
 	doMutation("удаление факта sf-fact-002", func() bool {
@@ -606,14 +612,15 @@ func TestStep22WizardAudit(t *testing.T) {
 		return strings.Contains(domText(`document.getElementById("audit-assets-list").textContent`), "Донорских изображений нет.")
 	}, func() { clickAudit("audit-assets-list", "working/assets/img/donor.png", "Заменить фото") })
 
-	// 10. Внешняя ссылка: «Заменить» + stub prompt с абсолютным http URL.
-	// Замена НЕ удаляет ссылку из списка (меняет URL и подтверждает факт),
-	// поэтому условие — новый URL в таблице; нулевые блокеры links проверяет
-	// живой пересчёт Gate ниже.
-	setPromptReply("https://school.example/page")
+	// 10. Внешняя ссылка: «Заменить» + инлайн-поле с абсолютным http URL
+	// (F5/UX-08). Замена НЕ удаляет ссылку из списка (меняет URL и подтверждает
+	// факт), поэтому условие — новый URL в таблице; нулевые блокеры links
+	// проверяет живой пересчёт Gate ниже.
 	doMutation("замена внешней ссылки sf-fact-003", func() bool {
 		return strings.Contains(domText(`document.getElementById("audit-links-list").textContent`), "https://school.example/page")
-	}, func() { clickAudit("audit-links-list", "sf-fact-003", "Заменить") })
+	}, func() {
+		inlineReplace("audit-links-list", "sf-fact-003", "Заменить", "https://school.example/page")
+	})
 
 	// 11. Живой пересчёт Deploy Gate: badge ok «готов», 0 блокеров.
 	waitFor(30*time.Second, "#deploy-gate готов (badge ok)", func() bool {
@@ -631,10 +638,8 @@ func TestStep22WizardAudit(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	shot("step22-audit-1440x900.png")
 
-	// 12b. Восстановление исходного window.prompt (stub больше не нужен).
-	if _, err := page.Eval(`() => { if (window.__origPrompt) { window.prompt = window.__origPrompt; window.__origPrompt = null; } }`); err != nil {
-		t.Fatalf("восстановление window.prompt: %v", err)
-	}
+	// 12b. (F5/UX-08: восстановление window.prompt больше не требуется —
+	// инлайн-замена не использует диалоги браузера.)
 
 	// 13. Приёмка «0 ошибок»: консоль чиста, неожиданных ответов >= 400 нет.
 	time.Sleep(500 * time.Millisecond) // горутина сбора обязана доставить хвост консоли
