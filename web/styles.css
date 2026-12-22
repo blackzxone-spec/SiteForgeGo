@@ -31,6 +31,39 @@ body {
   font-size: 14px;
 }
 
+/* F4/AA-12: 100dvh через @supports (fallback-порядок без дубля свойства в
+   одном блоке — биоме noDuplicateProperties): на мобильных с динамической
+   адресной строкой 100vh больше видимой области. */
+@supports (height: 100dvh) {
+  body {
+    height: 100dvh;
+  }
+}
+
+/* F4/VIS-06: видимая маркировка фокуса клавиатуры для всех контролов
+   (ранее тем :focus/:focus-visible не было вовсе). */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* F4/AA-09: skip-link «К панелям» — невидим до фокуса, первый таб. */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 20;
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+.skip-link:focus {
+  left: 8px;
+  top: 8px;
+}
+
 /* --- Верхний тулбар ------------------------------------------------------- */
 
 .toolbar {
@@ -103,7 +136,9 @@ body {
 .viewport-toggle button.active {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  /* F4/VIS-05: тёмный текст на accent — контраст 5.8:1 (белый давал 3.22:1
+     < 4.5:1 WCAG AA). Состояние дублируется aria-pressed (AA-06). */
+  color: var(--bg);
 }
 
 .toolbar button:disabled,
@@ -368,6 +403,13 @@ body {
     border-top: 1px solid var(--border);
     max-height: 30vh;
   }
+  /* F4/AA-11: touch-таргеты ≥44px (WCAG 2.5.5) на узких экранах. */
+  .tab,
+  .insp-btn,
+  .toolbar button,
+  .logs-header {
+    min-height: 44px;
+  }
 }
 
 /* --- Шаг 20b: статус моста превью (панель инспектора) ---------------------- */
@@ -426,6 +468,21 @@ body {
 .insp-title {
   color: var(--text);
   font-weight: 600;
+}
+
+/* F4/AA-02: заголовки секций — семантические h2/h3 с тем же видом, что и
+   прежний div.insp-title (сброшены дефисные margin/размер UA-стилей). */
+h2.insp-title,
+h3.insp-title {
+  margin: 0;
+  font-size: inherit;
+}
+
+/* F4/IX-01: подсветка кнопки Undo после удаления блока (визуальная связь
+   «удаление → откат», снимается инспектором через 4 секунды). */
+.undo-hint {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .insp-row {
@@ -693,4 +750,13 @@ body {
   display: flex;
   gap: 8px;
   margin-top: 12px;
+}
+
+/* --- F4/AA-10: prefers-reduced-motion — отключение анимаций (max-width
+       рамки превью, поворот шеврона, ширина прогресс-бара) для пользователей
+       с вестибулярными ограничениями. --- */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none;
+  }
 }

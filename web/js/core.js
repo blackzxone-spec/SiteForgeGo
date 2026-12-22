@@ -10,7 +10,10 @@
 //     (Content-Type: application/json для не-FormData тел, безопасный parse);
 //   createRevStore() — единый источник истины ревизии проекта (base_rev
 //     мутаций): get/set/subscribe + adopt(data.rev) + resolveConflict(409);
-//   conflictRev(result) — извлечение current_rev из тела 409-конфликта.
+//   conflictRev(result) — извлечение current_rev из тела 409-конфликта;
+//   F4: createBusyCoordinator() — проектный лок «одна мутация за раз»
+//     (IX-17), createFocusKeeper() — сохранение/восстановление фокуса
+//     при busy-отключениях контролов (AA-07/IX-12).
 //
 // Таймауты/AbortController и SSE-переподключение живут в app.js: apiFetch —
 // единственная точка injections в панели, поэтому отмена по таймауту
@@ -115,11 +118,74 @@
       : 0;
   }
 
+  // createBusyCoordinator — F4/IX-17: проектный лок «одна мутация за раз».
+  // Панель, начинающая мутацию, захватывает лок (begin); если лок уже
+  // удерживается другой панелью, действие НЕ запускается и панель честно
+  // сообщает об этом (тихий отказ по условию busy исключён). Подписчики
+  // (subscribe) получают состояние лока и гасят свои контролы на время чужой
+  // операции — предсказуемые 409-шторма параллельных мутаций закрыты.
+  function createBusyCoordinator() {
+    let busy = false;
+    const listeners = new Set();
+    function emit() {
+      for (const fn of listeners) fn(busy);
+    }
+    return {
+      isBusy() {
+        return busy;
+      },
+      begin() {
+        if (busy) return false;
+        busy = true;
+        emit();
+        return true;
+      },
+      end() {
+        if (!busy) return;
+        busy = false;
+        emit();
+      },
+      subscribe(fn) {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    };
+  }
+
+  // createFocusKeeper — F4/AA-07 (обобщение IX-12): до отключения контролов
+  // запоминает сфокусированный элемент внутри контейнера панели, после
+  // включения — восстанавливает фокус, если элемент всё ещё в DOM и не
+  // disabled (иначе браузер сбрасывает фокус в <body> и табуляция
+  // начинается заново).
+  function createFocusKeeper(containerOf) {
+    let kept = null;
+    return {
+      beforeDisable() {
+        const active = document.activeElement;
+        kept = active && containerOf().contains(active) ? active : null;
+      },
+      afterEnable() {
+        if (!kept) return;
+        const node = kept;
+        kept = null;
+        if (!node.disabled && document.contains(node)) node.focus({ preventScroll: true });
+      },
+    };
+  }
+
   function conflictText(result, note) {
     const cur = conflictRev(result);
     const base = cur > 0 ? `Данные обновлены до ревизии ${cur}.` : "Данные обновлены.";
     return `${base} Ваше действие не выполнено${note ? `, ${note}` : ""} — повторите его.`;
   }
 
-  window.SFCore = { errorText, conflictText, apiCall, createRevStore, conflictRev };
+  window.SFCore = {
+    errorText,
+    conflictText,
+    apiCall,
+    createRevStore,
+    conflictRev,
+    createBusyCoordinator,
+    createFocusKeeper,
+  };
 })();

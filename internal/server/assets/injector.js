@@ -10,7 +10,8 @@
  *   - payload — plain-объект {type, nonce, blockId?}, никакого HTML:
  *       SF_VIEWPORT_READY — инспектор готов (blockId отсутствует);
  *       SF_HOVER          — наведение на блок        {blockId};
- *       SF_SELECT         — клик по блоку (перехват перехода) {blockId};
+ *       SF_SELECT         — клик по блоку; F4/AA-01: также фокус и
+ *                           Enter/Space с клавиатуры (перехват перехода) {blockId};
  *   - blockId — строго sf-blk-NNN (regexp ^sf-blk-[0-9]{3,}$), извлекается
  *     только из class-листов, прошедших проверку;
  *   - получатель (bridge.js редактора, Шаг 20b) обязан сверить
@@ -96,6 +97,44 @@
     e.preventDefault();
     e.stopPropagation();
     send('SF_SELECT', blockIdOf(el));
+  }, true);
+
+  /* --- F4/AA-01 (WCAG 2.1.1): клавиатурный выбор блока -----------------------
+   * Фокус на элементе блока (или его потомке) и Enter/Space шлют SF_SELECT —
+   * тот же контракт, что и у клика: тот же nonce и точный targetOrigin
+   * (parentOrigin), белый список типов bridge.js не меняется. Идентификатор
+   * блока извлекается из class-листа (основной контракт sf-blk-NNN) и из
+   * атрибута id ([id^=sf-blk-], строгий BLOCK_RE — как в мосте). */
+  function blockHitOf(node) {
+    while (node && node.nodeType === 1) {
+      var id = blockIdOf(node);
+      if (!id && node.id && BLOCK_RE.test(node.id)) id = node.id;
+      if (id) return { el: node, id: id };
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  // Фокус с клавиатуры — эквивалент наведения+клика: блок выбирается и
+  // подсвечивается рамкой (та же метка, что и у мышиного hover).
+  document.addEventListener('focusin', function (e) {
+    var hit = blockHitOf(e.target);
+    if (!hit) return;
+    clearHighlight();
+    highlighted = hit.el;
+    hit.el.style.outline = '2px solid #2b7bee';
+    send('SF_SELECT', hit.id);
+  }, true);
+
+  // Enter/Space на сфокусированном элементе блока — выбор с перехватом
+  // действия по умолчанию (переход по href / активация кнопки донора).
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    var hit = blockHitOf(e.target);
+    if (!hit) return;
+    e.preventDefault();
+    e.stopPropagation();
+    send('SF_SELECT', hit.id);
   }, true);
 
   /* --- SF_TEST_STATE (Шаг 23a): команды редактора на состояния sf-runtime.js ---

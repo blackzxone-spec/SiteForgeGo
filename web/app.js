@@ -11,6 +11,7 @@ const apiStatusEl = document.getElementById("api-status");
 const logStreamEl = document.getElementById("log-stream");
 const jobsListEl = document.getElementById("jobs-list");
 const progressBarEl = document.getElementById("progress-bar");
+const progressTrackEl = document.querySelector(".progress-track");
 // F2/UX-01/UX-04: селектор проектов, мастер «+ Новый проект» и баннер
 // серверного режима.
 const projectSelectEl = document.getElementById("project-select");
@@ -36,10 +37,27 @@ let sseStopped = false;
 let currentProject = "";
 let activeCaptureJobId = "";
 let activeCaptureProject = "";
+// F4/IX-09: идентификатор «главной» задачи, за которой следит прогресс-бар
+// (первая сообщившая о прогрессе); параллельные задачи его не перетирают.
+let barJobId = "";
 
 // F1/IX-05: единый источник истины ревизии проекта — панели получают store
 // через init({rev}); независимых currentRev/projectRev в панелях больше нет.
 const projectRevStore = SFCore.createRevStore();
+
+// F4/IX-17: проектный лок «одна мутация за раз» — передаётся всем панелям
+// как init config.busy; параллельные мутации разных панелей одного проекта
+// отбиваются честным статусом вместо 409-шторма.
+const projectBusy = SFCore.createBusyCoordinator();
+
+// F4/IX-07: при любой смене ревизии проекта обновлять рабочий кадр SplitView
+// («ПОСЛЕ»), иначе сравнение расходится с превью после мутаций. RevStore.set
+// игнорирует равные ревизии, поэтому лишних вызовов при выборе блока нет.
+projectRevStore.subscribe((rev) => {
+  if (window.SFSplitView && typeof window.SFSplitView.refreshWorking === "function") {
+    window.SFSplitView.refreshWorking(rev);
+  }
+});
 
 // --- Токен сессии и health-проверка -----------------------------------------
 
@@ -140,6 +158,16 @@ function reloadPreviewIframe(rev) {
   previewIframe.src = `${previewOriginCache}/?sf_rev=${encodeURIComponent(String(rev))}`;
 }
 
+// F4/IX-06: пересчёт Deploy Gate после успешных мутаций панелей, отличный
+// от панели аудита (сама панель аудита пересчитывает Gate в afterMutation).
+// Повторный вызов поглощается busy-гардом SFAuditPanel.load.
+function reloadPreviewAndGate(rev) {
+  reloadPreviewIframe(rev);
+  if (window.SFAuditPanel && typeof window.SFAuditPanel.load === "function") {
+    void window.SFAuditPanel.load();
+  }
+}
+
 // initPreviewBridge получает сессионные параметры превью с защищённого
 // эндпоинта /api/preview-config (X-SF-Token + Host/Origin), подключает
 // iframe к точному previewOrigin и вешает слушатель bridge.js. Все четыре
@@ -182,8 +210,9 @@ async function initPreviewBridge() {
     window.SFInspector.init({
       apiFetch,
       project: currentProject,
-      reloadPreview: reloadPreviewIframe,
+      reloadPreview: reloadPreviewAndGate,
       rev: projectRevStore,
+      busy: projectBusy,
     });
   }
   // Шаг 22b: мастер школы и панель аудита получают тот же контракт init, что
@@ -193,8 +222,9 @@ async function initPreviewBridge() {
     window.SFSchoolWizard.init({
       apiFetch,
       project: currentProject,
-      reloadPreview: reloadPreviewIframe,
+      reloadPreview: reloadPreviewAndGate,
       rev: projectRevStore,
+      busy: projectBusy,
     });
   }
   if (window.SFAuditPanel) {
@@ -203,6 +233,7 @@ async function initPreviewBridge() {
       project: currentProject,
       reloadPreview: reloadPreviewIframe,
       rev: projectRevStore,
+      busy: projectBusy,
     });
   }
   // Шаг 23b: Split-View «ДО / ПОСЛЕ» получает тот же контракт плюс
@@ -215,6 +246,7 @@ async function initPreviewBridge() {
       project: currentProject,
       origin: cfg.origin,
       nonce: cfg.nonce,
+      busy: projectBusy,
     });
   }
   // Шаг 24b: SEO-редактор и настройки слотов ИИ получают тот же контракт
@@ -225,8 +257,9 @@ async function initPreviewBridge() {
     window.SFSeoSettings.init({
       apiFetch,
       project: currentProject,
-      reloadPreview: reloadPreviewIframe,
+      reloadPreview: reloadPreviewAndGate,
       rev: projectRevStore,
+      busy: projectBusy,
     });
   }
   // Шаг 28c: панель деплоя (сборка с Deploy Gate, SSH-деплой, откат) получает
@@ -236,6 +269,7 @@ async function initPreviewBridge() {
     window.SFDeployPanel.init({
       apiFetch,
       project: currentProject,
+      busy: projectBusy,
     });
   }
   window.SFPreviewBridge.attachPreviewBridge({
@@ -520,7 +554,18 @@ function renderSnapshot(jobs) {
   jobsListEl.textContent = "";
   jobRows.clear(); // DOM очищен — ссылки на строки устарели
   for (const job of jobs) upsertJobRow(job);
+  // F4/IX-09: бар не наследует ширину прошлой сессии; главная задача
+  // определяется заново первым же прогресс-событием после снимка.
+  barJobId = "";
+  setProgressWidth(0);
   appendLogLine(`Задачи восстановлены: ${jobs.length}`, "info");
+}
+
+// setProgressWidth — ширина полосы + F4/AA-04: aria-valuenow прогресс-бара
+// обновляется вместе с визуальной шириной.
+function setProgressWidth(pct) {
+  progressBarEl.style.width = `${pct}%`;
+  if (progressTrackEl) progressTrackEl.setAttribute("aria-valuenow", String(pct));
 }
 
 // applyEvent — живое событие задачи: строка лога + обновление строки задачи.
@@ -572,12 +617,24 @@ function applyEvent(ev) {
   // Задача, отправленная после снимка состояния, создаёт строку списка
   // по первому же живому событию (иначе список оставался бы пустым).
   if (ev.job_id) ensureJobRow(ev);
+  // F4/IX-09: прогресс-бар следует за одной «главной» задачей: job.started
+  // сбрасывает старую ширину, чужое терминальное событие бар не обнуляет.
+  if (ev.type === "job.started" && ev.job_id && barJobId === "") {
+    barJobId = ev.job_id;
+    setProgressWidth(0);
+  }
   if (ev.type === "job.progress" && ev.total > 0) {
-    progressBarEl.style.width = `${Math.round((100 * ev.done) / ev.total)}%`;
+    if (barJobId === "" || barJobId === ev.job_id) {
+      if (ev.job_id) barJobId = ev.job_id;
+      setProgressWidth(Math.round((100 * ev.done) / ev.total));
+    }
     setJobCount(ev.job_id, ev.done, ev.total);
   }
   if (["job.succeeded", "job.failed", "job.canceled"].includes(ev.type)) {
-    progressBarEl.style.width = "0%";
+    if (!ev.job_id || ev.job_id === barJobId) {
+      barJobId = "";
+      setProgressWidth(0);
+    }
     refreshJobRow(ev.job_id, ev.type);
   }
   // F2/UX-01: мастер «+ Новый проект» отслеживает свою задачу захвата по
@@ -690,29 +747,54 @@ function statusClass(status) {
 // --- Органы управления каркаса ------------------------------------------------
 
 // Переключатель вьюпорта превью: 1440 / 768 / 390 px (Шаг 19; полноценный
-// мобильный контроль — Шаг 23).
+// мобильный контроль — Шаг 23). F4/AA-06/IX-12: состояние кнопки — класс
+// .active И aria-pressed (AT слышит, какая ширина активна).
 for (const btn of document.querySelectorAll(".viewport-toggle button")) {
   btn.addEventListener("click", () => {
     for (const other of document.querySelectorAll(".viewport-toggle button")) {
       other.classList.toggle("active", other === btn);
+      other.setAttribute("aria-pressed", String(other === btn));
     }
     document.getElementById("preview-frame").style.maxWidth = `${btn.dataset.width}px`;
   });
 }
 
-// Вкладки правой панели: Инспектор / Факты и Ассеты / SEO и URL / Деплой.
-for (const tab of document.querySelectorAll(".tab")) {
-  tab.addEventListener("click", () => {
-    for (const other of document.querySelectorAll(".tab")) {
-      other.classList.toggle("active", other === tab);
-    }
-    for (const panel of document.querySelectorAll(".tab-panel")) {
-      const active = panel.id === `panel-${tab.dataset.tab}`;
-      panel.classList.toggle("active", active);
-      panel.hidden = !active;
-    }
-  });
+// Вкладки правой панели: Инспектор / Факты и Ассеты / SEO и URL / Деплой /
+// ДО-ПОСЛЕ. F4/AA-05/IX-12: полный ARIA-паттерн — aria-selected, roving
+// tabindex и навигация стрелками/Home/End внутри tablist.
+const tabButtons = [...document.querySelectorAll(".tab")];
+
+function activateTab(tab, focus) {
+  for (const other of tabButtons) {
+    const active = other === tab;
+    other.classList.toggle("active", active);
+    other.setAttribute("aria-selected", String(active));
+    other.tabIndex = active ? 0 : -1;
+  }
+  for (const panel of document.querySelectorAll(".tab-panel")) {
+    const active = panel.id === `panel-${tab.dataset.tab}`;
+    panel.classList.toggle("active", active);
+    panel.hidden = !active;
+  }
+  if (focus) tab.focus();
 }
+
+for (const tab of tabButtons) {
+  tab.addEventListener("click", () => activateTab(tab, false));
+}
+
+document.querySelector(".tabs").addEventListener("keydown", (event) => {
+  const current = tabButtons.indexOf(document.activeElement);
+  if (current === -1) return;
+  let next = -1;
+  if (event.key === "ArrowRight") next = (current + 1) % tabButtons.length;
+  else if (event.key === "ArrowLeft") next = (current - 1 + tabButtons.length) % tabButtons.length;
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = tabButtons.length - 1;
+  if (next === -1) return;
+  event.preventDefault();
+  activateTab(tabButtons[next], true);
+});
 
 // Сворачивание панели живого лога.
 const logsPanel = document.getElementById("logs-panel");
@@ -720,6 +802,49 @@ const logsToggle = document.getElementById("logs-toggle");
 logsToggle.addEventListener("click", () => {
   const collapsed = logsPanel.classList.toggle("collapsed");
   logsToggle.setAttribute("aria-expanded", String(!collapsed));
+});
+
+// F4/AA-13: на узких экранах (≤900px) лог стартует свёрнутым — 40vh лога
+// + 30vh инспектора сжимают превью до ~130–190px.
+if (window.matchMedia("(max-width: 900px)").matches) {
+  logsPanel.classList.add("collapsed");
+  logsToggle.setAttribute("aria-expanded", "false");
+}
+
+// F4/IX-11: горячие клавиши — Ctrl+Z / Ctrl+Shift+Z (Ctrl+Y) для Undo/Redo,
+// Escape закрывает Diff-окно правки. Внутри полей ввода (input/textarea/
+// select/contenteditable) Undo/Redo игнорируются — там они принадлежат
+// отмене самого поля; Escape срабатывает везде (в Diff-окне полей ввода нет).
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    if (window.SFInspector && typeof window.SFInspector.escape === "function") {
+      window.SFInspector.escape();
+    }
+    return;
+  }
+  const target = event.target;
+  if (
+    target instanceof HTMLElement &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
+  if (!(event.ctrlKey || event.metaKey)) return;
+  const key = event.key.toLowerCase();
+  if (key === "z" && !event.shiftKey) {
+    event.preventDefault();
+    if (window.SFInspector && typeof window.SFInspector.undo === "function") {
+      window.SFInspector.undo();
+    }
+  } else if ((key === "z" && event.shiftKey) || key === "y") {
+    event.preventDefault();
+    if (window.SFInspector && typeof window.SFInspector.redo === "function") {
+      window.SFInspector.redo();
+    }
+  }
 });
 
 // --- Запуск --------------------------------------------------------------------

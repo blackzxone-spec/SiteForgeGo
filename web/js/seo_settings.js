@@ -21,7 +21,12 @@
   let currentProject = "";
   let reloadPreview = null;
   let revStore = null; // F1: единый источник ревизии из app.js (init config.rev)
+  let busyGate = null; // F4/IX-17: проектный лок из app.js (init config.busy)
+  let gateHeld = false; // лок захвачен именно этой панелью
+  let busy = false; // F4/IX-04: защита от повторного входа всей вкладки
   let pages = []; // последняя серверная выдача pages[] (для save и 409-перечитки)
+  // F4/AA-07: хранитель фокуса при отключениях контролов.
+  const focusKeeper = SFCore.createFocusKeeper(() => document.body);
 
   const el = {};
   const aiSlots = []; // ссылки на DOM слотов ИИ: {name, baseUrl, modelId, timeout, reasoning, key, status, models}
@@ -72,6 +77,7 @@
     const statusRow = make("div", "splitview-row");
     el.status = make("span", "badge", "SEO: загрузка…");
     el.status.id = "seo-status";
+    el.status.setAttribute("role", "status"); // F4/AA-03: live-область статуса
     el.reloadBtn = make("button", "", "Обновить");
     el.reloadBtn.id = "seo-reload-btn";
     el.reloadBtn.type = "button";
@@ -100,7 +106,7 @@
     root.appendChild(el.leaks);
 
     // Панель настроек ИИ: загрузка — только по явному действию пользователя.
-    root.appendChild(make("div", "insp-title", "Настройки слотов ИИ"));
+    root.appendChild(make("h2", "insp-title", "Настройки слотов ИИ")); // F4/AA-02
     const aiRow = make("div", "splitview-row");
     el.aiLoadBtn = make("button", "", "Загрузить настройки ИИ");
     el.aiLoadBtn.id = "ai-load-btn";
@@ -108,6 +114,7 @@
     el.aiLoadBtn.addEventListener("click", () => void loadAISettings());
     el.aiStatus = make("span", "badge", "настройки не загружены");
     el.aiStatus.id = "ai-status";
+    el.aiStatus.setAttribute("role", "status"); // F4/AA-03: live-область статуса
     aiRow.append(el.aiLoadBtn, el.aiStatus);
     root.appendChild(aiRow);
 
@@ -140,9 +147,11 @@
   // --- SEO: загрузка, рендер страниц, сохранение ----------------------------------
 
   async function loadSEO() {
-    if (currentProject === "") return;
+    if (currentProject === "" || busy || !tryGate()) return;
     setStatus(el.status, "SEO: загрузка…");
+    setBusy(true);
     const result = await apiCall(projectUrl("/seo"));
+    setBusy(false);
     if (!result.ok) {
       setStatus(el.status, SFCore.errorText(result, "Не удалось загрузить SEO-состояние"), "err");
       return;
@@ -172,7 +181,7 @@
     for (const [i, page] of list.entries()) {
       const box = make("div", "seo-page");
       box.id = `seo-page-${i}`;
-      const head = make("div", "insp-title");
+      const head = make("h3", "insp-title"); // F4/AA-02: заголовок карточки страницы
       head.textContent =
         `${page.original_url || "—"}${page.local_file ? ` → ${page.local_file}` : ""}` +
         ` [${page.status || "?"}]`;
@@ -201,7 +210,7 @@
   }
 
   async function saveSEO() {
-    if (currentProject === "") return;
+    if (currentProject === "" || busy || !tryGate()) return;
     if (pages.length === 0) {
       setStatus(el.status, "Нет страниц для сохранения", "warn");
       return;
@@ -211,10 +220,12 @@
       for (const [key] of PAGE_FIELDS) edit[key] = inputVal(`seo-${i}-${key}`);
       return edit;
     });
+    setBusy(true);
     const result = await apiCall(projectUrl("/seo"), {
       method: "PUT",
       body: JSON.stringify({ base_rev: revStore.get(), pages: edits }),
     });
+    setBusy(false);
     const data = result.data;
     if (result.ok) {
       // F1: ревизия только из ответа сервера (эвристика «+1» исключена).
@@ -244,8 +255,11 @@
   // --- Настройки слотов ИИ ---------------------------------------------------------
 
   async function loadAISettings() {
+    if (busy || !tryGate()) return;
     setStatus(el.aiStatus, "загрузка…");
+    setBusy(true);
     const result = await apiCall("/api/ai/settings");
+    setBusy(false);
     if (!result.ok) {
       setStatus(el.aiStatus, SFCore.errorText(result, "Не удалось загрузить настройки ИИ"), "err");
       return;
@@ -274,7 +288,7 @@
     const usedBy = [];
     if (roles.worker === name) usedBy.push("worker");
     if (roles.architect === name) usedBy.push("architect");
-    const head = make("div", "insp-title");
+    const head = make("h3", "insp-title"); // F4/AA-02: заголовок карточки слота
     head.textContent = `${name} (${slot.type || "?"})${
       usedBy.length > 0 ? ` — роль: ${usedBy.join(", ")}` : ""
     }`;
@@ -364,6 +378,7 @@
   }
 
   async function saveAISettings() {
+    if (busy || !tryGate()) return;
     if (aiSlots.length === 0) {
       setStatus(el.aiStatus, "Сначала загрузите настройки ИИ", "warn");
       return;
@@ -383,10 +398,12 @@
       keyBody(entry, item);
       slots.push(item);
     }
+    setBusy(true);
     const result = await apiCall("/api/ai/settings", {
       method: "PUT",
       body: JSON.stringify({ slots }),
     });
+    setBusy(false);
     clearKeys();
     if (!result.ok) {
       setStatus(
@@ -401,12 +418,15 @@
   }
 
   async function loadModels(entry) {
+    if (busy || !tryGate()) return;
     const body = { slot: entry.name };
     keyBody(entry, body);
+    setBusy(true);
     const result = await apiCall("/api/ai/models", {
       method: "POST",
       body: JSON.stringify(body),
     });
+    setBusy(false);
     clearKeys();
     if (!result.ok) {
       setLine(
@@ -433,12 +453,15 @@
   }
 
   async function testConnection(entry) {
+    if (busy || !tryGate()) return;
     const body = { slot: entry.name, model_id: entry.modelId.value.trim() };
     keyBody(entry, body);
+    setBusy(true);
     const result = await apiCall("/api/ai/test", {
       method: "POST",
       body: JSON.stringify(body),
     });
+    setBusy(false);
     clearKeys();
     if (!result.ok) {
       setLine(
@@ -467,6 +490,42 @@
     return "моделей";
   }
 
+  // setBusy — F4/IX-04: единый busy-флаг вкладки (образец inspector.js):
+  // на время запроса гасятся все кнопки вкладки; повторный вход (двойной
+  // клик «Сохранить SEO») отсекается. F4/IX-17: захват проектного лока.
+  function setBusy(next) {
+    if (next) focusKeeper.beforeDisable();
+    busy = next;
+    if (busyGate !== null) {
+      if (next && !gateHeld) gateHeld = busyGate.begin();
+      else if (!next && gateHeld) {
+        busyGate.end();
+        gateHeld = false;
+      }
+    }
+    syncGateControls();
+    if (!next) focusKeeper.afterEnable();
+  }
+
+  function syncGateControls() {
+    const gateBusy = busyGate?.isBusy() === true;
+    const root = document.getElementById("seo-root");
+    if (!root) return;
+    for (const node of root.querySelectorAll("button")) node.disabled = busy || gateBusy;
+  }
+
+  // tryGate — F4/IX-17: честный отказ, если проектный лок занят другой
+  // панелью (тихий отказ по условию busy исключён).
+  function tryGate() {
+    if (busyGate === null || !busyGate.isBusy() || busy) return true;
+    setStatus(
+      el.status,
+      "Операция над проектом уже выполняется — дождитесь её завершения.",
+      "warn",
+    );
+    return false;
+  }
+
   // --- Публичный API (вызывается из web/app.js) ------------------------------------
 
   function init(config) {
@@ -476,6 +535,9 @@
     reloadPreview = typeof config.reloadPreview === "function" ? config.reloadPreview : null;
     revStore =
       config.rev && typeof config.rev.get === "function" ? config.rev : SFCore.createRevStore();
+    // F4/IX-17: проектный лок — подписка гасит контролы на время чужой мутации.
+    busyGate = config.busy && typeof config.busy.begin === "function" ? config.busy : null;
+    if (busyGate) busyGate.subscribe(() => syncGateControls());
     if (!buildUI()) return;
     // Стенды 19–23: пустой проект — нейтральный статус и ноль запросов к
     // /api/projects/...; /api/ai/... — только по явному действию пользователя.

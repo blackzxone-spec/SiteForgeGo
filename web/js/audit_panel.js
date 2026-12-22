@@ -26,7 +26,11 @@
   let currentProject = "";
   let reloadPreview = () => {};
   let revStore = null; // F1: единый источник ревизии из app.js (init config.rev)
+  let busyGate = null; // F4/IX-17: проектный лок из app.js (init config.busy)
+  let gateHeld = false; // лок захвачен именно этой панелью
   let busy = false;
+  // F4/AA-07: хранитель фокуса при отключениях контролов.
+  const focusKeeper = SFCore.createFocusKeeper(() => document.body);
 
   const el = {};
 
@@ -121,7 +125,7 @@
 
     function section(title, listId) {
       const wrap = make("div", "insp-block");
-      wrap.append(make("div", "insp-title", title));
+      wrap.append(make("h2", "insp-title", title)); // F4/AA-02: заголовок секции
       const list = make("ul", "insp-warnings");
       list.id = listId;
       list.hidden = false;
@@ -137,6 +141,7 @@
 
     const status = make("div", "insp-status");
     status.id = "audit-status";
+    status.setAttribute("role", "status"); // F4/AA-03: live-область статуса
     el.status = status;
     root.append(box, factsWrap, assetsWrap, linksWrap, status);
     return true;
@@ -239,7 +244,7 @@
   // --- Мутации --------------------------------------------------------------------------
 
   async function postFact(path, body) {
-    if (currentProject === "" || busy) return;
+    if (currentProject === "" || busy || !tryGate()) return;
     setBusy(true);
     const result = await apiCall(projectUrl(path), { method: "POST", body: JSON.stringify(body) });
     setBusy(false);
@@ -305,7 +310,7 @@
   }
 
   async function replaceAsset(asset, fileInput) {
-    if (currentProject === "" || busy) return;
+    if (currentProject === "" || busy || !tryGate()) return;
     const file = fileInput.files[0];
     if (!file) {
       setStatus("Выберите изображение для замены.", "warn");
@@ -341,8 +346,39 @@
   }
 
   function setBusy(next) {
+    if (next) focusKeeper.beforeDisable();
     busy = next;
-    el.reloadBtn.disabled = next;
+    // F4/IX-17: захват/освобождение проектного лока (только если захвачен
+    // этой панелью — чужой лок не трогаем).
+    if (busyGate !== null) {
+      if (next && !gateHeld) gateHeld = busyGate.begin();
+      else if (!next && gateHeld) {
+        busyGate.end();
+        gateHeld = false;
+      }
+    }
+    syncGateControls();
+    if (!next) focusKeeper.afterEnable();
+  }
+
+  // syncGateControls — F4/IX-02: во время busy гасятся ВСЕ контролы панели,
+  // включая кнопки мутаций в списках (раньше гасилась только «Обновить
+  // сводку», а клики по кнопкам списков молча отбрасывались busy-гардом).
+  function syncGateControls() {
+    const gateBusy = busyGate?.isBusy() === true;
+    const root = document.getElementById("audit-root");
+    if (!root) return;
+    for (const node of root.querySelectorAll("button, input, select")) {
+      node.disabled = busy || gateBusy;
+    }
+  }
+
+  // tryGate — F4/IX-17: честный отказ, если проектный лок занят другой
+  // панелью (тихий отказ по условию busy исключён).
+  function tryGate() {
+    if (busyGate === null || !busyGate.isBusy() || busy) return true;
+    setStatus("Операция над проектом уже выполняется — дождитесь её завершения.", "warn");
+    return false;
   }
 
   // --- Загрузка сводки --------------------------------------------------------------------
@@ -378,6 +414,9 @@
     if (typeof config.reloadPreview === "function") reloadPreview = config.reloadPreview;
     revStore =
       config.rev && typeof config.rev.get === "function" ? config.rev : SFCore.createRevStore();
+    // F4/IX-17: проектный лок — подписка гасит контролы на время чужой мутации.
+    busyGate = config.busy && typeof config.busy.begin === "function" ? config.busy : null;
+    if (busyGate) busyGate.subscribe(() => syncGateControls());
     if (!buildUI()) return;
     if (currentProject === "") {
       renderGate(null);

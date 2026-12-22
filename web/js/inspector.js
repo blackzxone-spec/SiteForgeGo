@@ -27,8 +27,14 @@
   let current = null; // blockResponse выбранного блока (GET .../blocks/{block})
   let pendingPatch = null; // последний preview: {block, base_rev, ops, before, after}
   let revStore = null; // F1: единый источник ревизии проекта из app.js (init config.rev)
+  let busyGate = null; // F4/IX-17: проектный лок из app.js (init config.busy)
+  let gateHeld = false; // лок захвачен именно этой панелью (begin вернул true)
   let redoAvailable = false; // снимок redo-ветки ( authoritative от GET блока)
   let busy = false; // идёт запрос — контролы заблокированы
+  // F4/AA-07: хранитель фокуса — до отключения контролов запоминает
+  // сфокусированный элемент, после включения восстанавливает (иначе фокус
+  // падает в <body> и табуляция начинается заново).
+  const focusKeeper = SFCore.createFocusKeeper(() => document.body);
 
   const $ = (id) => document.getElementById(id);
   const el = {}; // ссылки на элементы панели (fill в buildUI)
@@ -92,7 +98,7 @@
 
     // ИИ-правка: промпт + «Сформировать правку» + Diff-окно.
     const aiBox = make("div", "insp-block");
-    aiBox.append(make("div", "insp-title", "ИИ-правка блока"));
+    aiBox.append(make("h2", "insp-title", "ИИ-правка блока")); // F4/AA-02: заголовок секции
     const prompt = document.createElement("textarea");
     prompt.id = "insp-prompt";
     prompt.className = "insp-prompt";
@@ -113,7 +119,7 @@
     const diff = make("div", "insp-diff");
     diff.id = "insp-diff";
     diff.hidden = true;
-    diff.append(make("div", "insp-title", "Сравнение: Было / Стало"));
+    diff.append(make("h2", "insp-title", "Сравнение: Было / Стало")); // F4/AA-02
     const beforePane = make("pre", "insp-diff-text");
     beforePane.id = "insp-diff-before";
     const afterPane = make("pre", "insp-diff-text");
@@ -145,7 +151,7 @@
 
     // Быстрые контролы: цвет, перемещение, удаление, изображение.
     const quickBox = make("div", "insp-block");
-    quickBox.append(make("div", "insp-title", "Быстрые правки"));
+    quickBox.append(make("h2", "insp-title", "Быстрые правки")); // F4/AA-02
 
     const colorRow = make("div", "insp-controls");
     const colorProp = document.createElement("select");
@@ -193,6 +199,7 @@
     deleteBtn.id = "insp-delete-btn";
     deleteBtn.addEventListener("click", () => void deleteBlock());
     controls.push(deleteBtn);
+    el.deleteBtn = deleteBtn;
 
     const fileLabel = make("label", "insp-controls");
     const fileInput = document.createElement("input");
@@ -240,18 +247,43 @@
 
   function updateButtons() {
     const projectOn = currentProject !== "";
-    if (el.undoBtn) el.undoBtn.disabled = busy || !projectOn || revStore.get() <= 1;
-    if (el.redoBtn) el.redoBtn.disabled = busy || !projectOn || !redoAvailable;
+    // F4/IX-17: контролы гасятся и во время собственного запроса панели, и
+    // пока другая панель мутирует проект (проектный лок).
+    const gateBusy = busyGate?.isBusy() === true;
+    if (el.undoBtn) el.undoBtn.disabled = busy || gateBusy || !projectOn || revStore.get() <= 1;
+    if (el.redoBtn) el.redoBtn.disabled = busy || gateBusy || !projectOn || !redoAvailable;
     const blockOn = projectOn && current !== null;
-    for (const control of el.controls) control.disabled = busy || !blockOn;
+    for (const control of el.controls) control.disabled = busy || gateBusy || !blockOn;
     // Кнопки Diff-окна активны только при активном pending-патче.
-    if (el.applyBtn) el.applyBtn.disabled = busy || pendingPatch === null;
-    if (el.rejectBtn) el.rejectBtn.disabled = busy || pendingPatch === null;
+    if (el.applyBtn) el.applyBtn.disabled = busy || gateBusy || pendingPatch === null;
+    if (el.rejectBtn) el.rejectBtn.disabled = busy || gateBusy || pendingPatch === null;
   }
 
   function setBusy(on) {
+    if (on) focusKeeper.beforeDisable();
     busy = on;
+    // F4/IX-17: лок захватывается только при setBusy(true) и освобождается
+    // только если захвачен этой панелью (gateHeld) — чтения (loadBlock) во
+    // время чужой мутации чужой лок не трогают.
+    if (busyGate !== null) {
+      if (on && !gateHeld) {
+        gateHeld = busyGate.begin();
+      } else if (!on && gateHeld) {
+        busyGate.end();
+        gateHeld = false;
+      }
+    }
     updateButtons();
+    if (!on) focusKeeper.afterEnable();
+  }
+
+  // tryGate — F4/IX-17: проверка проектного лока перед мутацией; если лок
+  // занят другой панелью, действие не запускается и отказ назван честно
+  // (IX-02: тихий отказ по условию busy исключён).
+  function tryGate() {
+    if (busyGate === null || !busyGate.isBusy() || busy) return true;
+    setStatus("Операция над проектом уже выполняется — дождитесь её завершения.", "warn");
+    return false;
   }
 
   function setStatus(text, cls) {
@@ -383,7 +415,7 @@
   // --- ИИ-предпросмотр и Diff «Было / Стало» --------------------------------------
 
   async function generatePreview() {
-    if (busy || currentProject === "" || current === null) return;
+    if (busy || !tryGate() || currentProject === "" || current === null) return;
     const request = el.prompt.value.trim();
     if (request === "") {
       setStatus("Введите промпт правки перед генерацией.", "warn");
@@ -465,7 +497,7 @@
   }
 
   async function applyPatch() {
-    if (busy || pendingPatch === null || currentProject === "") return;
+    if (busy || !tryGate() || pendingPatch === null || currentProject === "") return;
     setBusy(true);
     const result = await apiCall(projectUrl("/apply"), {
       method: "POST",
@@ -510,7 +542,7 @@
   // --- Быстрые контролы -------------------------------------------------------------
 
   async function postBlockAction(action, body, successNote) {
-    if (busy || currentProject === "" || current === null) return;
+    if (busy || !tryGate() || currentProject === "" || current === null) return;
     setBusy(true);
     const result = await apiCall(
       projectUrl(`/blocks/${encodeURIComponent(current.block.id)}/${action}`),
@@ -545,16 +577,38 @@
     void postBlockAction("move", { base_rev: revStore.get(), offset }, note);
   }
 
+  // Двухшаговое подтверждение деструктивного удаления (F4/IX-01): первый
+  // клик взводит кнопку («Точно удалить?» на 4 секунды), второй — удаляет;
+  // любое снятие взвода — смена выбранного блока. После успешного удаления
+  // кнопка Undo подсвечивается (визуальная связь «удаление → откат»).
+  let deleteArmed = false;
+  let deleteTimer = 0;
+
+  function disarmDelete() {
+    if (!deleteArmed) return;
+    deleteArmed = false;
+    clearTimeout(deleteTimer);
+    el.deleteBtn.textContent = "Удалить блок";
+  }
+
   function deleteBlock() {
     if (current === null) {
       setStatus("Сначала выберите блок в превью.", "warn");
       return;
     }
+    if (!deleteArmed) {
+      deleteArmed = true;
+      el.deleteBtn.textContent = "Точно удалить?";
+      deleteTimer = setTimeout(disarmDelete, 4000);
+      setStatus("Подтвердите удаление: нажмите «Точно удалить?» ещё раз (4 секунды).", "warn");
+      return;
+    }
+    disarmDelete();
     void postBlockAction("delete", { base_rev: revStore.get() }, "Блок удалён.");
   }
 
   async function uploadImage(file) {
-    if (busy || currentProject === "" || current === null) return;
+    if (busy || !tryGate() || currentProject === "" || current === null) return;
     setBusy(true);
     setStatus("Загрузка изображения…", "");
     const form = new FormData();
@@ -603,6 +657,12 @@
         renderBlockInfo();
         renderWarnings([]);
         updateButtons();
+        // F4/IX-01: визуальная связь «удаление → Undo» — подсветка кнопки
+        // отмены на время, пока откат актуален.
+        if (el.undoBtn) {
+          el.undoBtn.classList.add("undo-hint");
+          setTimeout(() => el.undoBtn.classList.remove("undo-hint"), 4000);
+        }
         setStatus("Блок удалён. При необходимости отмените действие кнопкой «Отменить».", "ok");
         return;
       }
@@ -633,7 +693,7 @@
   // --- Undo / Redo (тулбар: #undo-btn / #redo-btn) ----------------------------------
 
   async function doUndo() {
-    if (busy || currentProject === "" || revStore.get() <= 1) return;
+    if (busy || !tryGate() || currentProject === "" || revStore.get() <= 1) return;
     setBusy(true);
     const result = await apiCall(projectUrl("/undo"), { method: "POST" });
     setBusy(false);
@@ -656,7 +716,7 @@
   }
 
   async function doRedo() {
-    if (busy || currentProject === "" || !redoAvailable) return;
+    if (busy || !tryGate() || currentProject === "" || !redoAvailable) return;
     setBusy(true);
     const result = await apiCall(projectUrl("/redo"), { method: "POST" });
     setBusy(false);
@@ -681,7 +741,7 @@
   // --- Публичный API (вызывается из web/app.js) --------------------------------------
 
   // init — подключение к приложению: apiFetch, project ID (previewConfig.project
-  // с фоллбэком на ?project= в URL), перезагрузка превью.
+  // с фоллбэком на ?project= в URL), перезагрузка превью, проектный лок (F4).
   function init(config) {
     if (typeof config.apiFetch !== "function") return;
     apiFetch = config.apiFetch;
@@ -689,6 +749,9 @@
     if (typeof config.reloadPreview === "function") reloadPreview = config.reloadPreview;
     revStore =
       config.rev && typeof config.rev.get === "function" ? config.rev : SFCore.createRevStore();
+    // F4/IX-17: проектный лок — подписка на смену состояния гасит контролы.
+    busyGate = config.busy && typeof config.busy.begin === "function" ? config.busy : null;
+    if (busyGate) busyGate.subscribe(() => updateButtons());
     renderProjectState();
   }
 
@@ -697,6 +760,7 @@
   // (совместимость со стендом Шага 20, где InspectorAPI не подключён).
   function onBlockSelected(blockId) {
     if (typeof blockId !== "string" || blockId === "") return;
+    disarmDelete(); // смена выбора снимает взвод подтверждения удаления (IX-01)
     if (currentProject === "") {
       current = null;
       closeDiff();
@@ -715,7 +779,15 @@
     void loadBlock(blockId);
   }
 
+  // escapeDiff — F4/IX-11: Escape закрывает Diff-окно правки (отклонение,
+  // если есть pending-патч; без открытого патча — no-op). Вызывается из app.js.
+  // Имя не `escape` — правило биоме noShadowRestrictedNames (тень глобального).
+  function escapeDiff() {
+    if (pendingPatch !== null) rejectPatch();
+  }
+
   if (!buildUI()) return; // панель в DOM отсутствует — молчаливый отказ
 
-  window.SFInspector = { init, onBlockSelected };
+  // F4/IX-11: публичные undo/redo/escape для глобальных горячих клавиш app.js.
+  window.SFInspector = { init, onBlockSelected, undo: doUndo, redo: doRedo, escape: escapeDiff };
 })();

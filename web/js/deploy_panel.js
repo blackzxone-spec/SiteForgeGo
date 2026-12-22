@@ -21,7 +21,11 @@
 (() => {
   let apiFetch = null;
   let currentProject = "";
+  let busyGate = null; // F4/IX-17: проектный лок из app.js (init config.busy)
+  let gateHeld = false; // лок захвачен именно этой панелью
   let busy = false;
+  // F4/AA-07: хранитель фокуса при отключениях контролов.
+  const focusKeeper = SFCore.createFocusKeeper(() => document.body);
 
   const el = {};
   const buttons = [];
@@ -75,8 +79,31 @@
   }
 
   function setBusy(next) {
+    if (next) focusKeeper.beforeDisable();
     busy = next;
-    for (const btn of buttons) btn.disabled = next;
+    // F4/IX-17: захват/освобождение проектного лока (gateHeld — только свой).
+    if (busyGate !== null) {
+      if (next && !gateHeld) gateHeld = busyGate.begin();
+      else if (!next && gateHeld) {
+        busyGate.end();
+        gateHeld = false;
+      }
+    }
+    syncGateControls();
+    if (!next) focusKeeper.afterEnable();
+  }
+
+  function syncGateControls() {
+    const gateBusy = busyGate?.isBusy() === true;
+    for (const btn of buttons) btn.disabled = busy || gateBusy;
+  }
+
+  // tryGate — F4/IX-17: честный отказ, если проектный лок занят другой
+  // панелью (тихий отказ по условию busy исключён).
+  function tryGate() {
+    if (busyGate === null || !busyGate.isBusy() || busy) return true;
+    setStatus("Операция над проектом уже выполняется — дождитесь её завершения.", "warn");
+    return false;
   }
 
   // --- Построение панели DOM -------------------------------------------------------
@@ -103,7 +130,7 @@
 
     // Секция 1: продакшн-сборка с Deploy Gate.
     const buildBox = make("div", "insp-block");
-    buildBox.append(make("div", "insp-title", "Финальная сборка (продакшн, Deploy Gate)"));
+    buildBox.append(make("h2", "insp-title", "Финальная сборка (продакшн, Deploy Gate)")); // F4/AA-02
     const buildDomain = labeledInput("deploy-build-domain", "Домен (sitemap/robots)");
     const draftLabel = make("label", "seo-field", "Разрешить черновик при блокерах");
     const draftCheck = document.createElement("input");
@@ -119,7 +146,7 @@
 
     // Секция 2: список блокеров Gate сборки.
     const blockersWrap = make("div", "insp-block");
-    blockersWrap.append(make("div", "insp-title", "Блокеры Gate"));
+    blockersWrap.append(make("h2", "insp-title", "Блокеры Gate")); // F4/AA-02
     const blockers = make("ul", "insp-warnings");
     blockers.id = "deploy-blockers";
     blockersWrap.append(blockers);
@@ -130,7 +157,7 @@
     // Секция 3: SSH-деплой. Пути к ключам — только в полях формы,
     // в статус-строки не выводятся и в localStorage не сохраняются.
     const sshBox = make("div", "insp-block");
-    sshBox.append(make("div", "insp-title", "SSH-деплой"));
+    sshBox.append(make("h2", "insp-title", "SSH-деплой")); // F4/AA-02
     const sshFields = {};
     for (const [key, id, label] of [
       ["domain", "deploy-ssh-domain", "Домен"],
@@ -155,7 +182,7 @@
 
     // Секция 4: откат.
     const rollbackBox = make("div", "insp-block");
-    rollbackBox.append(make("div", "insp-title", "Откат (rollback)"));
+    rollbackBox.append(make("h2", "insp-title", "Откат (rollback)")); // F4/AA-02
     const rollbackFields = {};
     for (const [key, id, label] of [
       ["domain", "deploy-rb-domain", "Домен"],
@@ -175,9 +202,11 @@
     buttons.push(rollbackBtn);
     rollbackBox.append(rollbackBtn);
     el.rollback = rollbackFields;
+    el.rollbackBtn = rollbackBtn;
 
     const status = make("div", "insp-status");
     status.id = "deploy-status";
+    status.setAttribute("role", "status"); // F4/AA-03: live-область статуса
     el.status = status;
     root.append(buildBox, blockersWrap, sshBox, rollbackBox, status);
     return true;
@@ -280,7 +309,7 @@
   // --- Действия ------------------------------------------------------------------------
 
   async function onBuild(full) {
-    if (currentProject === "" || busy) return;
+    if (currentProject === "" || busy || !tryGate()) return;
     setBusy(true);
     const result = await apiCall(
       projectUrl("/deploy/build") + (full === true ? "?blockers=full" : ""),
@@ -310,7 +339,7 @@
   }
 
   async function onSSHDeploy() {
-    if (currentProject === "" || busy) return;
+    if (currentProject === "" || busy || !tryGate()) return;
     setBusy(true);
     const result = await apiCall(projectUrl("/deploy/ssh"), {
       domain: el.ssh.domain.value.trim(),
@@ -331,8 +360,33 @@
     setStatus(`Деплой выполнен: релиз ${data.release_dir || ""}${certbot}.`, "ok");
   }
 
+  // Двухшаговое подтверждение деструктивного отката (F4/IX-01, UX-10):
+  // первый клик взводит кнопку («Точно откатить?» на 4 секунды), второй
+  // выполняет откат; повторный выбор без подтверждения исключён.
+  let rollbackArmed = false;
+  let rollbackTimer = 0;
+
+  function disarmRollback() {
+    if (!rollbackArmed) return;
+    rollbackArmed = false;
+    clearTimeout(rollbackTimer);
+    el.rollbackBtn.textContent = "Откатить релиз";
+  }
+
   async function onRollback() {
     if (currentProject === "" || busy) return;
+    if (!rollbackArmed) {
+      rollbackArmed = true;
+      el.rollbackBtn.textContent = "Точно откатить?";
+      rollbackTimer = setTimeout(disarmRollback, 4000);
+      setStatus("Подтвердите откат: нажмите «Точно откатить?» ещё раз (4 секунды).", "warn");
+      return;
+    }
+    if (!tryGate()) {
+      disarmRollback();
+      return;
+    }
+    disarmRollback();
     setBusy(true);
     const result = await apiCall(projectUrl("/deploy/rollback"), {
       domain: el.rollback.domain.value.trim(),
@@ -357,6 +411,9 @@
     if (typeof config.apiFetch !== "function") return;
     apiFetch = config.apiFetch;
     currentProject = typeof config.project === "string" ? config.project : "";
+    // F4/IX-17: проектный лок — подписка гасит контролы на время чужой мутации.
+    busyGate = config.busy && typeof config.busy.begin === "function" ? config.busy : null;
+    if (busyGate) busyGate.subscribe(() => syncGateControls());
     if (!buildUI()) return;
     if (currentProject === "") {
       // WR-05: единая формулировка — причина и действие, не только «недоступно».

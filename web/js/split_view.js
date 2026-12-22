@@ -29,6 +29,11 @@
   let donorPath = "/__sf-donor/";
   let workingPath = "/";
   let activeWidth = 1440;
+  let busyGate = null; // F4/IX-17: проектный лок из app.js (init config.busy)
+  let gateHeld = false; // лок захвачен именно этой панелью
+  let busy = false; // F4/IX-03: защита от повторного входа visual-diff
+  // F4/AA-07: хранитель фокуса при отключениях контролов.
+  const focusKeeper = SFCore.createFocusKeeper(() => document.body);
 
   const el = {};
   const widthButtons = [];
@@ -66,6 +71,7 @@
     const statusRow = make("div", "splitview-row");
     el.status = make("span", "badge", "Сравнение «ДО / ПОСЛЕ»: загрузка…");
     el.status.id = "splitview-status";
+    el.status.setAttribute("role", "status"); // F4/AA-03: live-область статуса
     statusRow.append(make("span", "", "Статус"), el.status);
     root.appendChild(statusRow);
 
@@ -89,6 +95,8 @@
       const btn = make("button", width === activeWidth ? "active" : "", `${width}px`);
       btn.type = "button";
       btn.dataset.splitWidth = String(width);
+      // F4/AA-06/IX-12: состояние кнопки ширины — класс .active И aria-pressed.
+      btn.setAttribute("aria-pressed", String(width === activeWidth));
       btn.addEventListener("click", () => applyWidth(width));
       widthButtons.push(btn);
       widths.appendChild(btn);
@@ -98,6 +106,16 @@
     // Два синхронных кадра: донор — статика (БЕЗ allow-scripts), рабочая
     // копия — с allow-scripts (injector.js состояний sf-runtime).
     const frames = make("div", "splitview-frames");
+    // F4/AA-08: контейнер горизонтальной прокрутки фокусируем и прокручивается
+    // стрелками ←/→ (иначе клавиатурная прокрутка достижима только «через» iframe).
+    frames.tabIndex = 0;
+    frames.setAttribute("role", "group");
+    frames.setAttribute("aria-label", "Кадры ДО/ПОСЛЕ (горизонтальная прокрутка стрелками)");
+    frames.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      frames.scrollLeft += event.key === "ArrowRight" ? 64 : -64;
+    });
     el.donorFrame = document.createElement("iframe");
     el.donorFrame.id = "splitview-donor-frame";
     el.donorFrame.title = "ДО (Донор)";
@@ -124,6 +142,7 @@
     root.appendChild(stateRow);
     el.stateResult = make("p", "insp-status", "Состояние: —");
     el.stateResult.id = "splitview-state-result";
+    el.stateResult.setAttribute("role", "status"); // F4/AA-03: live-область результата
     root.appendChild(el.stateResult);
 
     // Визуальная регрессия: кнопка, сводный бейдж OK/Превышен порог, таблица.
@@ -146,7 +165,9 @@
   function applyWidth(width) {
     activeWidth = width;
     for (const btn of widthButtons) {
-      btn.classList.toggle("active", Number(btn.dataset.splitWidth) === width);
+      const active = Number(btn.dataset.splitWidth) === width;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active)); // F4/AA-06
     }
     el.donorFrame.style.width = `${width}px`;
     el.workingFrame.style.width = `${width}px`;
@@ -220,6 +241,18 @@
   }
 
   async function runVisualDiff() {
+    // F4/IX-03: защита от повторного входа — двойной клик по «Сравнить
+    // версии» больше не шлёт два POST и не смешивает результаты.
+    if (busy || !tryGate()) return;
+    setBusy(true);
+    try {
+      await runVisualDiffInner();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runVisualDiffInner() {
     el.diffBadge.textContent = "—";
     el.diffBadge.className = "badge";
     el.diffResults.textContent = "";
@@ -268,6 +301,46 @@
     }
   }
 
+  // setBusy — F4/IX-03/IX-17: блокировка кнопки visual-diff на время запроса
+  // (зеркало inspector.js) + захват/освобождение проектного лока.
+  function setBusy(next) {
+    if (next) focusKeeper.beforeDisable();
+    busy = next;
+    if (busyGate !== null) {
+      if (next && !gateHeld) gateHeld = busyGate.begin();
+      else if (!next && gateHeld) {
+        busyGate.end();
+        gateHeld = false;
+      }
+    }
+    syncGateControls();
+    if (!next) focusKeeper.afterEnable();
+  }
+
+  function syncGateControls() {
+    const gateBusy = busyGate?.isBusy() === true;
+    if (el.diffBtn) el.diffBtn.disabled = busy || gateBusy;
+  }
+
+  // tryGate — F4/IX-17: честный отказ, если проектный лок занят другой
+  // панелью (тихий отказ по условию busy исключён).
+  function tryGate() {
+    if (busyGate === null || !busyGate.isBusy() || busy) return true;
+    setStatus("Операция над проектом уже выполняется — дождитесь её завершения.", "warn");
+    return false;
+  }
+
+  // refreshWorking — F4/IX-07: обновление кадра «ПОСЛЕ (Рабочая)» после
+  // мутаций проекта (вызывается из app.js при смене ревизии RevStore):
+  // иначе SplitView расходится с главным превью. ?sf_rev= снимает кэш
+  // (тот же приём, что у главного iframe в app.js).
+  function refreshWorking(rev) {
+    if (!el.workingFrame || previewOrigin === "") return;
+    const suffix =
+      typeof rev === "number" && rev > 0 ? `?sf_rev=${encodeURIComponent(String(rev))}` : "";
+    el.workingFrame.src = previewOrigin + workingPath + suffix;
+  }
+
   // --- Публичный API (вызывается из web/app.js) ------------------------------------
 
   function init(config) {
@@ -276,6 +349,9 @@
     currentProject = typeof config.project === "string" ? config.project : "";
     previewOrigin = typeof config.origin === "string" ? config.origin : "";
     sessionNonce = typeof config.nonce === "string" ? config.nonce : "";
+    // F4/IX-17: проектный лок — подписка гасит кнопку на время чужой мутации.
+    busyGate = config.busy && typeof config.busy.begin === "function" ? config.busy : null;
+    if (busyGate) busyGate.subscribe(() => syncGateControls());
     if (!buildUI()) return;
     // Стенды 19–22: пустой проект — нейтральный статус и ноль запросов
     // к /api/projects/... (инициализация без проекта не трогает сеть).
@@ -294,5 +370,5 @@
     void load();
   }
 
-  window.SFSplitView = { init };
+  window.SFSplitView = { init, refreshWorking };
 })();

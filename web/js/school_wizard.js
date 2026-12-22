@@ -20,8 +20,12 @@
   let currentProject = ""; // "" — проект не подключён
   let reloadPreview = () => {}; // app.js: перезагрузка iframe с ?sf_rev=<rev>
   let revStore = null; // F1: единый источник ревизии из app.js (init config.rev)
+  let busyGate = null; // F4/IX-17: проектный лок из app.js (init config.busy)
+  let gateHeld = false; // лок захвачен именно этой панелью
   let activeJobId = ""; // id запущенной задачи обезличивания ("")
   let busy = false;
+  // F4/AA-07: хранитель фокуса при отключениях контролов.
+  const focusKeeper = SFCore.createFocusKeeper(() => document.body);
 
   const el = {};
 
@@ -87,9 +91,32 @@
   }
 
   function setBusy(next) {
+    if (next) focusKeeper.beforeDisable();
     busy = next;
-    for (const control of el.controls) control.disabled = next;
-    el.cancelBtn.disabled = next || activeJobId === "";
+    // F4/IX-17: захват/освобождение проектного лока (gateHeld — только свой).
+    if (busyGate !== null) {
+      if (next && !gateHeld) gateHeld = busyGate.begin();
+      else if (!next && gateHeld) {
+        busyGate.end();
+        gateHeld = false;
+      }
+    }
+    syncGateControls();
+    if (!next) focusKeeper.afterEnable();
+  }
+
+  function syncGateControls() {
+    const gateBusy = busyGate?.isBusy() === true;
+    for (const control of el.controls) control.disabled = busy || gateBusy;
+    el.cancelBtn.disabled = busy || gateBusy || activeJobId === "";
+  }
+
+  // tryGate — F4/IX-17: честный отказ, если проектный лок занят другой
+  // панелью (тихий отказ по условию busy исключён).
+  function tryGate() {
+    if (busyGate === null || !busyGate.isBusy() || busy) return true;
+    setStatus("Операция над проектом уже выполняется — дождитесь её завершения.", "warn");
+    return false;
   }
 
   // --- Построение панели DOM ---------------------------------------------------
@@ -100,7 +127,7 @@
     el.controls = [];
 
     const box = make("div", "insp-block");
-    box.append(make("div", "insp-title", "Профиль школы"));
+    box.append(make("h2", "insp-title", "Профиль школы")); // F4/AA-02: заголовок секции
 
     function field(labelText, tag, id) {
       const wrap = make("div", "insp-field");
@@ -190,6 +217,7 @@
 
     const status = make("div", "insp-status");
     status.id = "wiz-status";
+    status.setAttribute("role", "status"); // F4/AA-03: live-область статуса
     el.status = status;
     root.append(box, status);
     return true;
@@ -212,7 +240,7 @@
   }
 
   async function saveProfile() {
-    if (currentProject === "" || busy) return;
+    if (currentProject === "" || busy || !tryGate()) return;
     setBusy(true);
     const result = await apiCall(projectUrl("/profile"), {
       method: "PUT",
@@ -230,7 +258,7 @@
   // uploadMd — загрузка .md-профиля (multipart, поле file): сервер парсит и
   // сохраняет профиль, форма заполняется из ответа.
   async function uploadMd() {
-    if (currentProject === "" || busy) return;
+    if (currentProject === "" || busy || !tryGate()) return;
     const file = el.mdInput ? el.mdInput.files[0] : null;
     if (!file) return;
     const form = new FormData();
@@ -250,7 +278,7 @@
   // --- Задача «Очистить от донора и заполнить сайтом» ---------------------------
 
   async function startAnonymize() {
-    if (currentProject === "" || busy) return;
+    if (currentProject === "" || busy || !tryGate()) return;
     setBusy(true);
     const result = await apiCall(projectUrl("/jobs/anonymize"), { method: "POST" });
     setBusy(false);
@@ -282,7 +310,7 @@
   }
 
   async function cancelJob() {
-    if (activeJobId === "" || busy) return;
+    if (activeJobId === "" || busy || !tryGate()) return;
     setBusy(true);
     const result = await apiCall(`/api/jobs/${encodeURIComponent(activeJobId)}/cancel`, {
       method: "POST",
@@ -342,6 +370,9 @@
     if (typeof config.reloadPreview === "function") reloadPreview = config.reloadPreview;
     revStore =
       config.rev && typeof config.rev.get === "function" ? config.rev : SFCore.createRevStore();
+    // F4/IX-17: проектный лок — подписка гасит контролы на время чужой мутации.
+    busyGate = config.busy && typeof config.busy.begin === "function" ? config.busy : null;
+    if (busyGate) busyGate.subscribe(() => syncGateControls());
     if (!buildUI()) return;
     if (currentProject === "") {
       // WR-05: единая формулировка — причина и действие, не только «недоступно».

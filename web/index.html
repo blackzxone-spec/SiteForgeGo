@@ -8,10 +8,16 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <!-- F4/AA-09: skip-link — первый таб ведёт сразу к панелям, минуя бренд
+       и селекты тулбара (visually-hidden до фокуса, см. styles.css). -->
+  <a class="skip-link" href="#panel-inspector">К панелям</a>
   <!-- Верхний тулбар: проект, страницы, вьюпорт, отмена/повтор правки, статусы.
        Селектор проектов заполняется из GET /api/projects (F2/UX-01). -->
   <header class="toolbar">
-    <span class="brand">SiteForge Go</span>
+    <!-- F4/AA-02: единственный h1 страницы — виден скринридеру, бренд
+         остаётся видимой подписи (aria-hidden: дубль заголовка). -->
+    <h1 class="visually-hidden">SiteForge Go</h1>
+    <span class="brand" aria-hidden="true">SiteForge Go</span>
 
     <label class="toolbar-field">Проект
       <select id="project-select" title="Список проектов">
@@ -27,21 +33,24 @@
       </select>
     </label>
 
+    <!-- F4/AA-06/IX-12: состояние кнопки ширины — не только класс .active,
+         но и aria-pressed (обновляет app.js в том же обработчике). -->
     <fieldset class="viewport-toggle">
       <legend class="visually-hidden">Ширина превью</legend>
-      <button type="button" data-width="1440" class="active">1440px</button>
-      <button type="button" data-width="768">768px</button>
-      <button type="button" data-width="390">390px</button>
+      <button type="button" data-width="1440" class="active" aria-pressed="true">1440px</button>
+      <button type="button" data-width="768" aria-pressed="false">768px</button>
+      <button type="button" data-width="390" aria-pressed="false">390px</button>
     </fieldset>
 
     <button type="button" id="undo-btn" disabled title="Отменить последнюю правку">Отменить</button>
     <button type="button" id="redo-btn" disabled title="Повторить отменённую правку">Повторить</button>
 
     <span class="toolbar-status">ИИ-модель (локальная/облачная): <span id="llm-status" class="badge">—</span></span>
-    <span class="toolbar-status" title="Рамка индикатора: факты, ассеты и ссылки аудита; формы и бренд-скан проверяет сборка.">Deploy Gate: <span id="deploy-gate" class="badge warn">не готов</span></span>
+    <span class="toolbar-status" title="Рамка индикатора: факты, ассеты и ссылки аудита; формы и бренд-скан проверяет сборка.">Deploy Gate: <span id="deploy-gate" class="badge warn" role="status">не готов</span></span>
 
     <span class="toolbar-spacer"></span>
-    <span id="api-status" class="badge">API: подключение…</span>
+    <!-- F4/AA-03: статус API — live-область (смена текста озвучивается). -->
+    <span id="api-status" class="badge" role="status">API: подключение…</span>
   </header>
 
   <!-- Рабочая область: холст превью + правая панель инспектора (360px). -->
@@ -67,57 +76,61 @@
     </section>
 
     <aside class="inspector">
+      <!-- F4/AA-05/IX-12: полный ARIA-паттерн табов — id, aria-selected,
+           aria-controls, roving tabindex (стрелки и клик — в app.js). -->
       <div class="tabs" role="tablist" aria-label="Панели инспектора">
-        <button type="button" class="tab active" data-tab="inspector" role="tab">Инспектор</button>
-        <button type="button" class="tab" data-tab="facts" role="tab">Факты и Ассеты</button>
-        <button type="button" class="tab" data-tab="seo" role="tab">SEO и URL</button>
-        <button type="button" class="tab" data-tab="deploy" role="tab">Деплой</button>
-        <button type="button" class="tab" data-tab="splitview" role="tab">ДО / ПОСЛЕ</button>
+        <button type="button" class="tab active" data-tab="inspector" role="tab" id="tab-inspector" aria-controls="panel-inspector" aria-selected="true" tabindex="0">Инспектор</button>
+        <button type="button" class="tab" data-tab="facts" role="tab" id="tab-facts" aria-controls="panel-facts" aria-selected="false" tabindex="-1">Факты и Ассеты</button>
+        <button type="button" class="tab" data-tab="seo" role="tab" id="tab-seo" aria-controls="panel-seo" aria-selected="false" tabindex="-1">SEO и URL</button>
+        <button type="button" class="tab" data-tab="deploy" role="tab" id="tab-deploy" aria-controls="panel-deploy" aria-selected="false" tabindex="-1">Деплой</button>
+        <button type="button" class="tab" data-tab="splitview" role="tab" id="tab-splitview" aria-controls="panel-splitview" aria-selected="false" tabindex="-1">ДО / ПОСЛЕ</button>
       </div>
-      <div class="tab-panel active" id="panel-inspector" role="tabpanel">
+      <div class="tab-panel active" id="panel-inspector" role="tabpanel" aria-labelledby="tab-inspector">
         <p class="inspector-note">
           Наведите курсор на блок в превью и кликните, чтобы открыть правку.
         </p>
         <div class="preview-status" id="preview-status" hidden>
           <div class="preview-status-row">
             <span>Инспектор</span>
-            <span class="badge warn" id="bridge-state">ожидание…</span>
+            <span class="badge warn" id="bridge-state" role="status">ожидание…</span>
           </div>
           <div class="preview-status-row">
             <span>Наведение</span>
             <span class="block-label" id="hover-block">—</span>
           </div>
+          <!-- F4/AA-03: выбор блока (мышь и клавиатура, AA-01) — live-область;
+               #hover-block без live-области: эхо мыши, озвучка шума при наведении. -->
           <div class="preview-status-row">
             <span>Выбран</span>
-            <span class="block-label" id="select-block">—</span>
+            <span class="block-label" id="select-block" role="status">—</span>
           </div>
         </div>
         <!-- Шаг 21b: панель правки блока; содержимое строит web/js/inspector.js
              через DOM API (textContent), ID-селекторы — внутри inspector.js. -->
         <div id="inspector-edit" class="inspector-edit"></div>
       </div>
-      <div class="tab-panel" id="panel-facts" role="tabpanel" hidden>
+      <div class="tab-panel" id="panel-facts" role="tabpanel" aria-labelledby="tab-facts" hidden>
         <!-- Шаг 22b: мастер профиля школы (web/js/school_wizard.js) и панель
              аудита с индикатором Deploy Gate (web/js/audit_panel.js); DOM
              строятся скриптами через DOM API, содержимое — только textContent. -->
         <div id="wizard-root"></div>
         <div id="audit-root"></div>
       </div>
-      <div class="tab-panel" id="panel-seo" role="tabpanel" hidden>
+      <div class="tab-panel" id="panel-seo" role="tabpanel" aria-labelledby="tab-seo" hidden>
         <!-- Шаг 24b: SEO/URL-редактор (web/js/seo_settings.js): slug и
              мета-теги страниц, детектор остатков домена донора и панель
              настроек слотов ИИ. DOM строится скриптом через DOM API,
              содержимое — только textContent. -->
         <div id="seo-root"></div>
       </div>
-      <div class="tab-panel" id="panel-deploy" role="tabpanel" hidden>
+      <div class="tab-panel" id="panel-deploy" role="tabpanel" aria-labelledby="tab-deploy" hidden>
         <!-- Шаг 28c: панель деплоя (web/js/deploy_panel.js): продакшн-сборка
              с Deploy Gate, SSH-деплой релизов и откат. DOM строится скриптом
              через DOM API, содержимое — только textContent; секреты не
              логируются и не сохраняются. -->
         <div id="deploy-root"></div>
       </div>
-      <div class="tab-panel" id="panel-splitview" role="tabpanel" hidden>
+      <div class="tab-panel" id="panel-splitview" role="tabpanel" aria-labelledby="tab-splitview" hidden>
         <!-- Шаг 23b: Split-View «ДО / ПОСЛЕ» (web/js/split_view.js): два
              синхронных iframe (донор /__sf-donor/ без скриптов и рабочая
              копия), переключатель ширин 1440/768/390, кнопки состояний
@@ -136,7 +149,9 @@
     </button>
     <div class="logs-body" id="logs-body">
       <ul class="jobs-list" id="jobs-list" aria-label="Задачи"></ul>
-      <div class="progress-track" title="Прогресс текущей задачи">
+      <!-- F4/AA-04: прогресс текущей задачи — роль progressbar и значения
+           (aria-valuenow обновляет app.js вместе с шириной полосы). -->
+      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Прогресс текущей задачи" title="Прогресс текущей задачи">
         <div class="progress-bar" id="progress-bar"></div>
       </div>
       <pre class="log-stream" id="log-stream" role="log" aria-label="Поток событий задач"></pre>
