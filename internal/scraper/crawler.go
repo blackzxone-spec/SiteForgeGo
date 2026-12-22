@@ -8,8 +8,10 @@
 // локализация ресурсов (Localizer, SSRF-клиент) → санитизация (SanitizeHTML)
 // → индексация (indexer.Index, классы sf-blk-XXX) → переписывание внутренних
 // ссылок <a href> на локальные файлы working/ (автономная работа без донора)
-// → запись ВСЕХ страниц, sf-runtime.js, dom_map.json, facts.json и
-// urlmap.json ОДНОЙ атомарной мутацией storage.Mutate «build_crawl».
+// → запись ВСЕХ страниц и снимка donor/ (исходный HTML каждой страницы —
+// эталон visual-diff/Split-View для краулер-проектов, P1-2), sf-runtime.js,
+// dom_map.json, facts.json и urlmap.json ОДНОЙ атомарной мутацией
+// storage.Mutate «build_crawl».
 //
 // Сложные разделы с клиентским роутингом/динамическими фильтрами
 // (регламент REVERSE_ENGINEERING.md) краулер не исполняет: для них
@@ -85,6 +87,10 @@ type CrawledPage struct {
 	// HTML — итоговый HTML рабочей копии: локализованные ресурсы,
 	// санитизация, классы sf-blk-XXX и переписанные внутренние ссылки.
 	HTML []byte
+
+	// OriginalHTML — исходный HTML донора до локализации/санитизации
+	// (снимок donor/: эталон visual-diff/Split-View, P1-2).
+	OriginalHTML []byte
 }
 
 // CrawlResult — результат полного цикла обхода и сборки working/.
@@ -413,11 +419,12 @@ func (c *Crawler) build(ctx context.Context, phase *discoverPhase) (*CrawlResult
 	for _, key := range phase.order {
 		page := phase.captured[key]
 		crawled := CrawledPage{
-			OriginalURL: page.url,
-			LocalFile:   localFiles[key],
-			SEOSlug:     slugOfLocalFile(path.Base(localFiles[key])),
-			Title:       page.title,
-			Depth:       page.depth,
+			OriginalURL:  page.url,
+			LocalFile:    localFiles[key],
+			SEOSlug:      slugOfLocalFile(path.Base(localFiles[key])),
+			Title:        page.title,
+			Depth:        page.depth,
+			OriginalHTML: page.body,
 		}
 
 		// Контур обработки страницы (Шаги 08–10): ресурсы → чистка → sf-blk.
@@ -530,9 +537,10 @@ func rewriteInternalLinks(src []byte, pageURL string, localFiles, redirects map[
 }
 
 // writeWorking записывает рабочую копию проекта ОДНОЙ атомарной мутацией
-// «build_crawl» (WAL + снимок ревизии): все страницы working/, sf-runtime.js
-// (встроенный фронтенд), dom_map.json и facts.json стартовой страницы,
-// urlmap.json карты маршрутов.
+// «build_crawl» (WAL + снимок ревизии): все страницы working/, снимок
+// donor/ (исходный HTML каждой страницы — эталон visual-diff/Split-View,
+// P1-2), sf-runtime.js (встроенный фронтенд), dom_map.json и facts.json
+// стартовой страницы, urlmap.json карты маршрутов.
 func (c *Crawler) writeWorking(result *CrawlResult) error {
 	runtimeJS, err := fs.ReadFile(siteforge.WebFS, "web/assets/"+SFRuntimeSrc)
 	if err != nil {
@@ -542,6 +550,15 @@ func (c *Crawler) writeWorking(result *CrawlResult) error {
 		for _, page := range result.Pages {
 			if err := tx.WriteFile(page.LocalFile, page.HTML, 0o644); err != nil {
 				return fmt.Errorf("scraper: запись страницы %s: %w", page.LocalFile, err)
+			}
+		}
+		// Снимок donor/ (P1-2): исходный HTML до локализации — имена зеркалят
+		// working/, чтобы visual-diff/Split-View находил эталон каждой страницы
+		// (donor/index.html — цель проверки splitview API).
+		for _, page := range result.Pages {
+			donorFile := path.Join(storage.DirDonor, path.Base(page.LocalFile))
+			if err := tx.WriteFile(donorFile, page.OriginalHTML, 0o644); err != nil {
+				return fmt.Errorf("scraper: запись %s: %w", donorFile, err)
 			}
 		}
 		if err := tx.WriteFile(strings.Join([]string{storage.DirWorking, SFRuntimeSrc}, "/"), runtimeJS, 0o644); err != nil {
