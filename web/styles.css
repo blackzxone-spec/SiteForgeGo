@@ -66,20 +66,11 @@ body {
   font: inherit;
 }
 
-.toolbar button:disabled,
-.toolbar select:disabled {
-  opacity: 0.5;
-}
-
-.toolbar button:not(:disabled) {
-  cursor: pointer;
-}
-.toolbar button:not(:disabled):hover {
-  border-color: var(--accent);
-}
-
 /* Переключатель вьюпорта — семантический fieldset (a11y): снятие дефисных
-   отступов/рамок браузера + скрытая подпись для скринридеров. */
+   отступов/рамок браузера + скрытая подпись для скринридеров.
+   Порядок правил — по возрастанию specificity: .viewport-toggle* стоят до
+   .toolbar :disabled/:not(:disabled)/:hover (иначе биоме
+   noDescendingSpecificity, P2-3, фиксирует нисходящую специфичность). */
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -113,6 +104,18 @@ body {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
+}
+
+.toolbar button:disabled,
+.toolbar select:disabled {
+  opacity: 0.5;
+}
+
+.toolbar button:not(:disabled) {
+  cursor: pointer;
+}
+.toolbar button:not(:disabled):hover {
+  border-color: var(--accent);
 }
 
 .toolbar-status {
@@ -243,6 +246,14 @@ body {
   font-weight: 600;
   cursor: pointer;
 }
+.logs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 10px;
+  min-height: 0;
+  overflow-y: auto;
+}
 .logs-header .chevron {
   transition: transform 0.15s ease;
 }
@@ -251,15 +262,6 @@ body {
 }
 .logs-panel.collapsed .logs-body {
   display: none;
-}
-
-.logs-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0 12px 10px;
-  min-height: 0;
-  overflow-y: auto;
 }
 
 .jobs-list {
