@@ -869,10 +869,17 @@ func inputsNamed(root *html.Node, name string) []*html.Node {
 // блоков покрываются резервным блокером с пустым BlockID (ложноотрицательных
 // пропусков блокировки не допускается).
 //
-// shortcut: матчинг подстрокой — словоформы бренда («Ромашки», «ромашке»)
-// и claim один раз на токен (второй размеченный блок с тем же токеном
-// адресзуется только резервным блокером, блокировка сохраняется); апгрейд —
-// стем-матчинг с морфологическим словарём и claim по каждому блоку.
+// P1-4: матчинг по границам слова — токен не совпадает внутри цепочки
+// буквенно-цифровых символов (hex-цвет «#ff1234», хэш, часть более длинного
+// дефисного хоста «my-donor-school.ru»); размеченный блок claim'ится не
+// только из текста, но и из инлайновых атрибутов своего поддерева (class /
+// data-sf-block — идентификаторы блока, а не бренд — из скана исключены).
+//
+// shortcut: граница слова отбрасывает словоформы бренда («ромашке» не
+// сматчится с «ромашка»), и claim один раз на токен (второй размеченный
+// блок с тем же токеном адресзуется только резервным блокером, блокировка
+// сохраняется); апгрейд — стем-матчинг с морфологическим словарём и claim
+// по каждому блоку.
 func scanBrand(root *html.Node, fileRel string, tokens []string, add func(GateBlocker)) {
 	if len(tokens) == 0 {
 		return
@@ -895,18 +902,68 @@ func scanBrand(root *html.Node, fileRel string, tokens []string, add func(GateBl
 	compute(root)
 	docText := texts[root]
 
-	// Суммарное число вхождений: текст + значения атрибутов.
+	// P1-4: символом слова считается буква (любого алфавита, включая
+	// кириллицу), цифра, «_» или «-»; совпадение внутри цепочки символов
+	// слова (hex-цвет, хэш, часть более длинного хоста) не считается.
+	isWordRune := func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-'
+	}
+	countTok := func(s, tok string) int {
+		if tok == "" {
+			return 0
+		}
+		n, rest := 0, s
+		for {
+			i := strings.Index(rest, tok)
+			if i < 0 {
+				return n
+			}
+			prevOK := i == 0
+			if !prevOK {
+				r, _ := utf8.DecodeLastRuneInString(rest[:i])
+				prevOK = !isWordRune(r)
+			}
+			nextOK := i+len(tok) >= len(rest)
+			if !nextOK {
+				r, _ := utf8.DecodeRuneInString(rest[i+len(tok):])
+				nextOK = !isWordRune(r)
+			}
+			if prevOK && nextOK {
+				n++
+				rest = rest[i+len(tok):]
+			} else {
+				rest = rest[i+1:]
+			}
+		}
+	}
+	// Атрибуты-идентификаторы блока — не бренд: исключены из скана атрибутов
+	// (иначе токен вида «001» сматчился бы с классом sf-blk-001 каждого блока).
+	isBlockAttr := func(key string) bool { return key == "class" || key == "data-sf-block" }
+
+	// Суммарное число вхождений: текст (по текстовым узлам — склейка
+	// поддеревьев склеивает соседние узлы и искажает границы) + значения
+	// инлайновых атрибутов. firstAttr — первое значение атрибута с токеном
+	// (фрагмент резервного блокера, когда токен встретился только в атрибутах).
 	total := make(map[string]int, len(tokens))
+	firstAttr := make(map[string]string, len(tokens))
 	var walkAttrs func(n *html.Node)
 	walkAttrs = func(n *html.Node) {
 		if n.Type == html.ElementNode {
 			for _, a := range n.Attr {
+				if isBlockAttr(a.Key) {
+					continue
+				}
 				av := strings.ToLower(a.Val)
 				if av == "" {
 					continue
 				}
 				for _, tok := range tokens {
-					total[tok] += strings.Count(av, tok)
+					if k := countTok(av, tok); k > 0 {
+						total[tok] += k
+						if _, ok := firstAttr[tok]; !ok {
+							firstAttr[tok] = av
+						}
+					}
 				}
 			}
 		}
@@ -915,11 +972,41 @@ func scanBrand(root *html.Node, fileRel string, tokens []string, add func(GateBl
 		}
 	}
 	walkAttrs(root)
-	for _, tok := range tokens {
-		total[tok] += strings.Count(docText, tok)
+	for n, s := range texts {
+		if n.Type != html.TextNode && n.Type != html.CommentNode {
+			continue
+		}
+		for _, tok := range tokens {
+			total[tok] += countTok(s, tok)
+		}
 	}
 
-	// Claim размеченных узлов (пост-order: глубокий блок — ближайший).
+	// Claim размеченных узлов (пост-order: глубокий блок — ближайший). P1-4:
+	// блок claim'ится не только из текста, но и из инлайновых атрибутов
+	// своего поддерева (alt/title/style/…; идентификаторы блока class /
+	// data-sf-block исключены).
+	attrText := func(n *html.Node) string {
+		var b strings.Builder
+		var walkN func(m *html.Node)
+		walkN = func(m *html.Node) {
+			if m.Type == html.ElementNode {
+				for _, a := range m.Attr {
+					if isBlockAttr(a.Key) {
+						continue
+					}
+					if v := strings.ToLower(a.Val); v != "" {
+						b.WriteString(v)
+						b.WriteByte(' ')
+					}
+				}
+			}
+			for c := m.FirstChild; c != nil; c = c.NextSibling {
+				walkN(c)
+			}
+		}
+		walkN(n)
+		return b.String()
+	}
 	claimed := make(map[string]int, len(tokens))
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
@@ -934,23 +1021,42 @@ func scanBrand(root *html.Node, fileRel string, tokens []string, add func(GateBl
 			return
 		}
 		st := texts[n]
+		at := attrText(n)
 		for _, tok := range tokens {
-			if c := strings.Count(st, tok); c > 0 && claimed[tok] == 0 {
-				claimed[tok] = c
-				add(GateBlocker{Category: CatBrand, File: fileRel, BlockID: id,
-					Reason:   "остаток бренда/домена донора: " + tok,
-					Fragment: fragmentAround(st, tok)})
+			ct := countTok(st, tok)
+			ca := countTok(at, tok)
+			if ct+ca == 0 {
+				continue
 			}
+			if claimed[tok] != 0 {
+				continue
+			}
+			claimed[tok] = ct + ca
+			frag := ""
+			if ct > 0 {
+				frag = fragmentAround(st, tok)
+			}
+			if frag == "" {
+				frag = fragmentAround(at, tok)
+			}
+			add(GateBlocker{Category: CatBrand, File: fileRel, BlockID: id,
+				Reason:   "остаток бренда/домена донора: " + tok,
+				Fragment: frag})
 		}
 	}
 	walk(root)
 
-	// Резерв: вхождения вне claim'нутого блока (в т.ч. только в атрибутах).
+	// Резерв: вхождения вне claim'нутого блока (в т.ч. только в атрибутах);
+	// фрагмент — из текста, иначе из первого атрибута с токеном.
 	for _, tok := range tokens {
 		if rest := total[tok] - claimed[tok]; rest > 0 {
+			frag := fragmentAround(docText, tok)
+			if frag == "" {
+				frag = fragmentAround(firstAttr[tok], tok)
+			}
 			add(GateBlocker{Category: CatBrand, File: fileRel,
 				Reason:   fmt.Sprintf("остаток бренда/домена донора: %s (дополнительные вхождения: %d)", tok, rest),
-				Fragment: fragmentAround(docText, tok)})
+				Fragment: frag})
 		}
 	}
 }

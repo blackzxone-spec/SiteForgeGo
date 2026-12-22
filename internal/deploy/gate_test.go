@@ -516,3 +516,51 @@ func TestAggregateGateBlockers(t *testing.T) {
 		t.Fatalf("потолок выборки: %+v truncated=%v", groups, truncated)
 	}
 }
+
+// Регрессия P1-4 (RC-4): матчинг по границам слова — короткий токен не
+// сматчится с hex-цветом/хэшем и с частью более длинного дефисного хоста
+// (ложных срабатываний нет); размеченный блок claim'ится и из инлайновых
+// атрибутов (alt), резервный блокер получает фрагмент из атрибута.
+func TestDeployGate_BrandWordBoundaryAndAttrs(t *testing.T) {
+	t.Run("hex и длинный хост — без ложных срабатываний", func(t *testing.T) {
+		files := cleanFiles()
+		files["project.json"] = `{"id":"test","name":"Точка 123","source_url":"https://donor-school.ru/index.html","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","rev":1}`
+		files["working/index.html"] = `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>Готово</title></head><body>
+<div style="background:#ff1234;color:#a1b2c3">Код 9f12345e</div>
+<p>Зеркало my-donor-school.ru.local не трогать</p>
+</body></html>`
+		rep, err := RunDeployGate(writeProject(t, files), GateOptions{})
+		if err != nil {
+			t.Fatalf("ошибка: %v", err)
+		}
+		if rep.Blocked {
+			t.Fatalf("ложные блокеры Brand Scan (подстрока внутри hex/дефисного хоста): %+v", rep.Blockers)
+		}
+	})
+	t.Run("claim из alt-атрибута + резерв по тексту", func(t *testing.T) {
+		files := cleanFiles()
+		files["working/leak.html"] = `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title> leak</title></head><body>
+<section data-sf-block="sf-blk-009"><img src="img/logo.png" alt="Логотип Ромашка"></section>
+<p>ООО Ромашка</p>
+</body></html>`
+		rep, err := RunDeployGate(writeProject(t, files), GateOptions{})
+		if err != nil {
+			t.Fatalf("ошибка: %v", err)
+		}
+		var claimed, fallback *GateBlocker
+		for _, b := range blockersOf(rep, CatBrand) {
+			if b.BlockID == "sf-blk-009" {
+				claimed = &b
+			}
+			if b.BlockID == "" {
+				fallback = &b
+			}
+		}
+		if claimed == nil || !strings.Contains(claimed.Fragment, "ромашка") {
+			t.Errorf("нет claim'а из alt-атрибута блока sf-blk-009: %+v", blockersOf(rep, CatBrand))
+		}
+		if fallback == nil || !strings.Contains(fallback.Reason, "дополнительные вхождения") {
+			t.Errorf("нет резервного блокера для текстового вхождения: %+v", blockersOf(rep, CatBrand))
+		}
+	})
+}
