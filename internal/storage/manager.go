@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,6 +18,9 @@ import (
 // ./data/projects в server-режиме, Шаг 03).
 type Manager struct {
 	BaseDir string
+
+	mu    sync.Mutex             // мутирует locks (ленивая инициализация карты)
+	locks map[string]*sync.Mutex // пер-проектная сериализация Mutate/Undo/Redo (P1-5)
 }
 
 // NewManager создаёт менеджер хранилища: serverMode=true — ./data/projects
@@ -41,6 +45,25 @@ func NewManagerAt(baseDir string) *Manager {
 // ProjectDir возвращает корень каталога проекта.
 func (m *Manager) ProjectDir(id string) string {
 	return filepath.Join(m.BaseDir, id)
+}
+
+// projectLock возвращает мьютекс проекта: Mutate/Undo/Redo одного проекта
+// выполняются строго последовательно (P1-5: lost update ревизии, дубликаты
+// rev в журнале и гонка snapshot check-then-act устранены сериализацией).
+// Карта растёт с числом проектов и по размеру не ограничена сознательно
+// (проекты конечны, один мьютекс на проект — пренебрежимо).
+func (m *Manager) projectLock(id string) *sync.Mutex {
+	m.mu.Lock()
+	if m.locks == nil {
+		m.locks = make(map[string]*sync.Mutex)
+	}
+	lock, ok := m.locks[id]
+	if !ok {
+		lock = &sync.Mutex{}
+		m.locks[id] = lock
+	}
+	m.mu.Unlock()
+	return lock
 }
 
 // ValidateProjectID проверяет идентификатор проекта на пригодность для
@@ -192,6 +215,10 @@ func (m *Manager) Mutate(id, kind string, fn func(tx *Tx) error) error {
 		return fmt.Errorf("storage: мутация %q: не передана функция", kind)
 	}
 
+	lock := m.projectLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+
 	meta, err := m.ReadMeta(id)
 	if err != nil {
 		return err
@@ -227,6 +254,10 @@ func (m *Manager) Mutate(id, kind string, fn func(tx *Tx) error) error {
 // в снимок (основа Redo), working/ восстанавливается из snapshots/rev_<N-1>/,
 // ревизия уменьшается, операция фиксируется в wal.jsonl.
 func (m *Manager) Undo(id string) error {
+	lock := m.projectLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+
 	meta, err := m.ReadMeta(id)
 	if err != nil {
 		return err
@@ -258,6 +289,10 @@ func (m *Manager) Undo(id string) error {
 // Redo повторяет отменённую операцию: восстанавливает working/ из
 // snapshots/rev_<N+1>/ и увеличивает ревизию.
 func (m *Manager) Redo(id string) error {
+	lock := m.projectLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+
 	meta, err := m.ReadMeta(id)
 	if err != nil {
 		return err
