@@ -89,6 +89,12 @@ func TestFullAcceptanceTochkaSchool(t *testing.T) {
 	if llmURL == "" {
 		llmURL = defaultAcceptanceLLMURL
 	}
+	// Нормализация: сервер инференса обслуживает completions только под /v1;
+	// автодетект (/models) работает и без префикса, поэтому голый base
+	// (напр. http://127.0.0.1:8090) молча ронял все чанки обезличивания 404.
+	if u, err := url.Parse(llmURL); err == nil && (u.Path == "" || u.Path == "/") {
+		llmURL = strings.TrimRight(llmURL, "/") + "/v1"
+	}
 	worker := cfg.Providers[cfg.Roles.Worker]
 	worker.BaseURL = llmURL
 	cfg.Providers[cfg.Roles.Worker] = worker
