@@ -254,6 +254,12 @@ func (a *ProjectsAPI) handleJobCapture(w http.ResponseWriter, r *http.Request) {
 			for _, warn := range warnings {
 				sc.Log("предупреждение: %s", warn)
 			}
+			// Пост-обработка (finding 409): Split-View ожидает donor/index.html
+			// и working/index.html, а захват пишет только donor/page.html —
+			// гарантируем базовую копию до success-статуса задачи.
+			if err := a.ensureSplitViewBaseline(project, sc); err != nil {
+				sc.Log("предупреждение: базовая копия Split-View: %v", err)
+			}
 			sc.Log("захват завершён: артефактов %d", written)
 			return sc.Checkpoint(1, 1)
 		}}},
@@ -291,6 +297,45 @@ func (a *ProjectsAPI) handleJobCapture(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSONStatus(w, http.StatusAccepted, jobSubmitResponse{JobID: handle.ID()})
 	}
+}
+
+// ensureSplitViewBaseline гарантирует базовую копию Split-View после захвата
+// (закрытие finding 409): POST /visual-diff ожидает donor/index.html и
+// working/index.html, а захват (scraper.WriteArtifacts) пишет только
+// donor/page.html и скриншоты. Создаёт donor/index.html (копия page.html) и
+// working/index.html (базовая копия для сравнения «ДО/ПОСЛЕ»), не трогая
+// существующие файлы (донорский снапшот краулера, собранная рабочая копия).
+// Запись — через storage.Mutate (WAL + ревизия). Отсутствие donor/page.html —
+// предупреждение в лог задачи без ошибки: артефакты захвата сохранены.
+func (a *ProjectsAPI) ensureSplitViewBaseline(project string, sc *jobs.StepContext) error {
+	dir := a.mgr.ProjectDir(project)
+	html, err := os.ReadFile(filepath.Join(dir, storage.DirDonor, "page.html"))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			sc.Log("предупреждение: donor/page.html отсутствует — базовая копия Split-View не создана")
+			return nil
+		}
+		return err
+	}
+	_, donorErr := os.Stat(filepath.Join(dir, storage.DirDonor, "index.html"))
+	_, workingErr := os.Stat(filepath.Join(dir, storage.DirWorking, "index.html"))
+	donorMissing, workingMissing := donorErr != nil, workingErr != nil
+	if !donorMissing && !workingMissing {
+		return nil
+	}
+	return a.mgr.Mutate(project, "capture_baseline", func(tx *storage.Tx) error {
+		if donorMissing {
+			if err := tx.WriteFile(filepath.Join(storage.DirDonor, "index.html"), html, 0o644); err != nil {
+				return err
+			}
+		}
+		if workingMissing {
+			if err := tx.WriteFile(filepath.Join(storage.DirWorking, "index.html"), html, 0o644); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // handleJobCancel отменяет выполняющийся захват проекта через jobs.Runner

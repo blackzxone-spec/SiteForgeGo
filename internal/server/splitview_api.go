@@ -246,9 +246,9 @@ func (a *SplitViewAPI) handleVisualDiff(w http.ResponseWriter, r *http.Request) 
 	defer a.mgr.ReadUnlock(project)
 
 	// Fail-closed без 502: снапшот донора (donor/index.html — пишется краулером
-	// при захвате, P1-2) и рабочая копия обязаны существовать до съёмки;
-	// отсутствие снапшота — 409 (захват не выполнялся или не завершён),
-	// а не ошибка съёмки (32b, прогон 32a).
+	// при обходе, P1-2, и пост-обработкой боевого захвата, finding 409) и
+	// рабочая копия обязаны существовать до съёмки; отсутствие — 409 (захват
+	// не выполнялся или не завершён), а не ошибка съёмки (32b, прогон 32a).
 	donorFile := filepath.Join(a.mgr.ProjectDir(project), storage.DirDonor, "index.html")
 	workingFile := filepath.Join(a.mgr.ProjectDir(project), storage.DirWorking, "index.html")
 	if _, err := os.Stat(donorFile); err != nil {
@@ -258,7 +258,11 @@ func (a *SplitViewAPI) handleVisualDiff(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if _, err := os.Stat(workingFile); err != nil {
-		writeJSONError(w, http.StatusConflict, "Рабочая копия сайта отсутствует — сайт не захвачен. Выполните захват сайта.")
+		// WR-07: честный 409 именно про working/ (donor-снапшот на месте):
+		// причина (нет working/index.html) + действие (базовая копия
+		// создаётся пост-обработкой захвата, finding 409).
+		writeJSONError(w, http.StatusConflict,
+			"Рабочая копия сайта отсутствует (нет working/index.html): выполните захват сайта — базовая копия для сравнения создаётся автоматически при захвате.")
 		return
 	}
 	donorURL := fileURL(donorFile)

@@ -10,7 +10,10 @@
 // ГЕЙТ: тест выполняет live-вызовы только при явном флаге
 // SITEFORGE_ACCEPTANCE_LIVE=1; дефолтный `go test -race ./...` детерминированно
 // пропускает его (без сети и Basalt). Браузерный гейт — $SITEFORGE_BROWSER
-// (requireBrowser). Запуск с ограничением параллелизма:
+// (requireBrowser). Эндпоинт локального инференса переопределяется через
+// $SITEFORGE_LLM_URL (только приёмка; дефолт продакшена :8080 не меняется):
+// прогон на альтернативном слоте (напр. :8090) без Basalt :8080.
+// Запуск с ограничением параллелизма:
 //
 //	SITEFORGE_ACCEPTANCE_LIVE=1 SITEFORGE_BROWSER=/usr/bin/brave \
 //	  go test -p 1 -timeout 30m -run TestFullAcceptanceTochkaSchool ./internal/e2e/
@@ -45,7 +48,12 @@ import (
 
 const (
 	envAcceptanceLive = "SITEFORGE_ACCEPTANCE_LIVE"
-	acceptanceTarget  = "https://tochka-school.ru/"
+	// envLLMURL — переопределение эндпоинта локального инференса (worker и
+	// architect слоты приёмки); пусто → дефолт http://127.0.0.1:8080/v1.
+	envLLMURL        = "SITEFORGE_LLM_URL"
+	acceptanceTarget = "https://tochka-school.ru/"
+	// defaultAcceptanceLLMURL — дефолтный эндпоинт Basalt (:8080).
+	defaultAcceptanceLLMURL = "http://127.0.0.1:8080/v1"
 )
 
 // requireAcceptanceLive пропускает тест без явного opt-in-флага: дефолтный
@@ -53,8 +61,8 @@ const (
 func requireAcceptanceLive(t *testing.T) {
 	t.Helper()
 	if os.Getenv(envAcceptanceLive) != "1" {
-		t.Skipf("live-приёмка пропущена: установите %s=1 для прогона на %s и 127.0.0.1:8080/v1",
-			envAcceptanceLive, acceptanceTarget)
+		t.Skipf("live-приёмка пропущена: установите %s=1 для прогона на %s и %s (дефолт %s)",
+			envAcceptanceLive, acceptanceTarget, envLLMURL, defaultAcceptanceLLMURL)
 	}
 }
 
@@ -72,12 +80,21 @@ func TestFullAcceptanceTochkaSchool(t *testing.T) {
 	projDir := mgr.ProjectDir(projectID)
 
 	cfg := config.Default()
-	// Слот архитектора — тот же локальный сервер инференса: на приёмке
-	// worker+architect работают через один Basalt (escalation-путь).
+	// $SITEFORGE_LLM_URL — переопределение эндпоинта локального инференса
+	// (приёмка на альтернативном слоте, напр. :8090, без Basalt :8080);
+	// дефолт продакшена не меняется. Слот архитектора — тот же сервер
+	// инференса: на приёмке worker+architect работают через один слот
+	// (escalation-путь).
+	llmURL := strings.TrimSpace(os.Getenv(envLLMURL))
+	if llmURL == "" {
+		llmURL = defaultAcceptanceLLMURL
+	}
 	worker := cfg.Providers[cfg.Roles.Worker]
+	worker.BaseURL = llmURL
+	cfg.Providers[cfg.Roles.Worker] = worker
 	cfg.Providers[cfg.Roles.Architect] = config.Provider{
 		Type:       worker.Type,
-		BaseURL:    "http://127.0.0.1:8080/v1",
+		BaseURL:    llmURL,
 		APIKey:     "local",
 		TimeoutSec: 180,
 	}
@@ -85,7 +102,8 @@ func TestFullAcceptanceTochkaSchool(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 
-	// Шаг 1 — автодетект локальной модели на 127.0.0.1:8080/v1.
+	// Шаг 1 — автодетект локальной модели на эндпоинте $SITEFORGE_LLM_URL
+	// (дефолт 127.0.0.1:8080/v1).
 	t.Run("llm_autodetect", func(t *testing.T) {
 		for _, s := range config.AutoDetectProviders(ctx, cfg) {
 			if s.Provider != cfg.Roles.Worker {
@@ -108,7 +126,10 @@ func TestFullAcceptanceTochkaSchool(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewCrawler: %v", err)
 		}
-		crawlCtx, cancelCrawl := context.WithTimeout(ctx, 4*time.Minute)
+		// Бюджет обхода: целевой сайт тяжёлый (тысячи ассетов на страницу,
+		// 4 воркера × 60s на запрос) — 4 минуты детерминированно не хватало
+		// (прогон 30b-live, :8090); общий предел сцены (20 мин) сохраняется.
+		crawlCtx, cancelCrawl := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancelCrawl()
 		if _, err := crawler.Crawl(crawlCtx); err != nil {
 			t.Fatalf("Crawl(%s): %v", acceptanceTarget, err)
