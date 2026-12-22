@@ -304,6 +304,14 @@ func (c *Crawler) discover(ctx context.Context) (*discoverPhase, error) {
 		})
 	}
 
+	// Финальная проверка отмены (P3-5/F1): если очередь опустошилась отвалом
+	// единственной (стартовой) страницы по дедлайну/отмене ctx, деградация не
+	// должна маскироваться под успех (nil err + пустой проект): ошибка
+	// пробрасывается честно, с сохранением errors.Is(err, ctx.Err()).
+	if err := ctx.Err(); err != nil && len(phase.order) == 0 {
+		return nil, fmt.Errorf("scraper: обход прерван: %w", err)
+	}
+
 	if phase.badLinks > 0 {
 		phase.warnings = append(phase.warnings,
 			fmt.Sprintf("пропущено некорректных ссылок донора: %d", phase.badLinks))

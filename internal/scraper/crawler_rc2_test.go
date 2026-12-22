@@ -365,8 +365,9 @@ func TestCrawlerWritesDonorSnapshot(t *testing.T) {
 // харнесса 32-rerun) и graceful-поведение локализации при отмене.
 func TestA12TimeoutPropagation(t *testing.T) {
 	// 6a. Краулер: медленная страница + короткий ctx.
-	// 6a-1: дедлайн на единственной странице очереди — queue опустошается,
-	// Crawl возвращает (nil err, пустой проект, предупреждения с дедлайном);
+	// 6a-1: дедлайн на единственной странице очереди — после фикса P3-5
+	// деградация не маскируется: «обход прерван: context deadline exceeded»
+	// (errors.Is сохранён), результат nil;
 	// 6a-2: в очереди остаётся элемент — «обход прерван: context deadline exceeded».
 	muxSlow := http.NewServeMux()
 	muxSlow.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -399,7 +400,8 @@ func TestA12TimeoutPropagation(t *testing.T) {
 	}
 
 	// 6a-1: стартовая страница медленная, очередь опустошается одним отвалом —
-	// фиксируем фактическую семантику: err nil + предупреждения (пустой проект).
+	// после фикса P3-5 (F1/F4) отвал единственной страницы по дедлайну ЧЕСТНО
+	// пробрасывается ошибкой, а не маскируется под успех с пустым проектом.
 	muxOne := http.NewServeMux()
 	muxOne.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(400 * time.Millisecond)
@@ -417,11 +419,12 @@ func TestA12TimeoutPropagation(t *testing.T) {
 	ctxOne, cancelOne := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancelOne()
 	resOne, errOne := crawlerOne.Crawl(ctxOne)
-	if errOne != nil {
-		t.Errorf("6a-1: при опустошённой очереди Crawl не обязан возвращать ошибку: %v", errOne)
-	} else if len(resOne.Pages) != 0 || !strings.Contains(strings.Join(resOne.Warnings, "\n"), "context deadline exceeded") {
-		t.Errorf("6a-1: ожидался пустой проект с предупреждением о дедлайне, получено: %d страниц, %v",
-			len(resOne.Pages), resOne.Warnings)
+	if errOne == nil || !strings.Contains(errOne.Error(), "обход прерван") ||
+		!errors.Is(errOne, context.DeadlineExceeded) {
+		t.Errorf("6a-1: ожидался «обход прерван: context deadline exceeded», получено: %v", errOne)
+	}
+	if resOne != nil {
+		t.Errorf("6a-1: при ошибке результат обязан быть nil, получено: %+v", resOne.Pages)
 	}
 
 	// 6b. Локализация: предварительно отменённый ctx → graceful: либо ошибка
@@ -486,6 +489,70 @@ func TestA12TimeoutPropagation(t *testing.T) {
 			t.Logf("failure при дедлайне: %s: %s", f.URL, f.Error)
 		}
 	}
+}
+
+// Тест P3-5 (F1/F4, детерминированный): отвал единственной (стартовой)
+// страницы по отмене/дедлайну ctx не маскируется под успех. Хендлер блокируется
+// до отключения клиента, поэтому исход детерминирован без sleep-гонок:
+// Crawl обязан вернуть ошибку «обход прерван» с errors.Is на причину отмены
+// (context.Canceled / context.DeadlineExceeded), а не (nil err + пустой проект).
+func TestCrawlStartPageAbortNotMasked(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		// Блокируем ответ до отключения клиента: контекст запроса на сервере
+		// снимается при обрыве соединения (отмена/дедлайн на стороне клиента).
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	defer close(release) // разблокировать хендлер до srv.Close (cleanup выполняется после defer)
+
+	mgr, projectID := a12Project(t, "a12-abort-start")
+	crawler, err := NewCrawler(a12Client(t), mgr, projectID,
+		CrawlerOptions{StartURL: srv.URL + "/"})
+	if err != nil {
+		t.Fatalf("NewCrawler: %v", err)
+	}
+
+	t.Run("cancel", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			<-started
+			cancel()
+		}()
+		res, err := crawler.Crawl(ctx)
+		if err == nil || !strings.Contains(err.Error(), "обход прерван") ||
+			!errors.Is(err, context.Canceled) {
+			t.Errorf("ожидался «обход прерван: context canceled», получено: %v", err)
+		}
+		if res != nil {
+			t.Errorf("при отмене результат обязан быть nil, получено: %+v", res.Pages)
+		}
+	})
+
+	t.Run("deadline", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		res, err := crawler.Crawl(ctx)
+		if err == nil || !strings.Contains(err.Error(), "обход прерван") ||
+			!errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("ожидался «обход прерван: context deadline exceeded», получено: %v", err)
+		}
+		if res != nil {
+			t.Errorf("при дедлайне результат обязан быть nil, получено: %+v", res.Pages)
+		}
+	})
 }
 
 // Тест 7. Каскад на медленном прокси: 12 ресурсов × 120 мс за 4 воркера —
