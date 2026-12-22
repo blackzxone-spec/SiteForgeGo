@@ -21,6 +21,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"golang.org/x/net/html"
 
+	"siteforge/internal/httpretry"
 	"siteforge/internal/storage"
 )
 
@@ -442,20 +443,30 @@ func (l *Localizer) fetchTree(ctx context.Context, rawURL string, depth int, sta
 	}
 }
 
-// fetch выполняет один HTTP-запрос через SSRF-защищённый клиент с лимитом
+// fetch выполняет HTTP-запрос через SSRF-защищённый клиент с лимитом
 // MaxAssetSize: предпроверка Content-Length и потоковый LimitReader
 // (лимит+1 байт — переполнение детектируется без выкачки всего тела).
+// Временные сбои 429/500/503 повторяются с ограниченным backoff
+// (internal/httpretry, P3-6); строковый контракт ошибки ресурса сохранён.
 func (l *Localizer) fetch(ctx context.Context, rawURL string) *fetchedAsset {
+	// Один бюджет таймаута на весь ресурс (включая повторы P3-6): контекст
+	// живёт до чтения тела, как и до введения ретраев.
 	reqCtx, cancel := context.WithTimeout(ctx, assetRequestTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	resp, err := httpretry.Do(reqCtx, httpretry.Options{}, func() (*http.Response, error) {
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, fmt.Errorf("создание запроса: %w", err)
+		}
+		resp, err := l.client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("запрос: %w", err)
+		}
+		return resp, nil
+	})
 	if err != nil {
-		return &fetchedAsset{url: rawURL, err: fmt.Sprintf("создание запроса: %v", err)}
-	}
-	resp, err := l.client.Do(req)
-	if err != nil {
-		return &fetchedAsset{url: rawURL, err: fmt.Sprintf("запрос: %v", err)}
+		return &fetchedAsset{url: rawURL, err: err.Error()}
 	}
 	defer resp.Body.Close()
 

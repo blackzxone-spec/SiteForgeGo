@@ -36,6 +36,7 @@ import (
 	"golang.org/x/net/html"
 
 	"siteforge"
+	"siteforge/internal/httpretry"
 	"siteforge/internal/indexer"
 	"siteforge/internal/storage"
 )
@@ -330,16 +331,23 @@ func (p *discoverPhase) markSkipped(key, cand string) {
 
 // fetchPage выкачивает страницу SSRF-клиентом (редиректы обслуживает сам
 // клиент; финальный адрес берётся из resp.Request.URL) и разбирает DOM.
-// Некритичные случаи (нет доступа, не-HTML) возвращают ошибку-предупреждение:
-// обход продолжается со следующей очередью.
+// Временные сбои 429/500/503 повторяются с ограниченным backoff
+// (internal/httpretry, P3-6). Некритичные случаи (нет доступа, не-HTML)
+// возвращают ошибку-предупреждение: обход продолжается со следующей очередью.
 func (c *Crawler) fetchPage(ctx context.Context, rawURL string) (*crawlPage, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	resp, err := httpretry.Do(ctx, httpretry.Options{}, func() (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, fmt.Errorf("scraper: запрос %s: %w", rawURL, err)
+		}
+		resp, err := c.client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("scraper: недоступна страница %s: %w", rawURL, err)
+		}
+		return resp, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("scraper: запрос %s: %w", rawURL, err)
-	}
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("scraper: недоступна страница %s: %w", rawURL, err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 

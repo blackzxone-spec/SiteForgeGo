@@ -39,6 +39,7 @@ import (
 
 	"siteforge/internal/ai"
 	"siteforge/internal/config"
+	"siteforge/internal/httpretry"
 	"siteforge/internal/patcher"
 	"siteforge/internal/storage"
 )
@@ -473,7 +474,9 @@ func (a *AISettingsAPI) resolveProvider(req aiSlotRequest) (string, config.Provi
 }
 
 // fetchModels опрашивает GET {base_url}/models SSRF-безопасным клиентом и
-// возвращает список идентификаторов моделей. Ошибки не содержат api_key.
+// возвращает список идентификаторов моделей. Временные сбои 429/500/503
+// повторяются не более одного раза (internal/httpretry, P3-6); длительность
+// ограничивает контекст запроса. Ошибки не содержат api_key.
 func (a *AISettingsAPI) fetchModels(ctx context.Context, p config.Provider) ([]string, error) {
 	base := strings.TrimSpace(p.BaseURL)
 	u, err := url.Parse(base)
@@ -481,16 +484,22 @@ func (a *AISettingsAPI) fetchModels(ctx context.Context, p config.Provider) ([]s
 		return nil, errors.New("ai-settings: некорректный base_url (ожидается http/https с хостом)")
 	}
 	endpoint := strings.TrimRight(base, "/") + "/models"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	resp, err := httpretry.Do(ctx, httpretry.Options{Attempts: 2}, func() (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, fmt.Errorf("ai-settings: не удалось создать запрос: %w", err)
+		}
+		if key := strings.TrimSpace(p.APIKey); key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		resp, err := a.client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("ai-settings: запрос %s не выполнен: %w", endpoint, err)
+		}
+		return resp, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("ai-settings: не удалось создать запрос: %w", err)
-	}
-	if key := strings.TrimSpace(p.APIKey); key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("ai-settings: запрос %s не выполнен: %w", endpoint, err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

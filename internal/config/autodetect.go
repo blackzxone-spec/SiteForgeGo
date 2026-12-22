@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"siteforge/internal/httpretry"
 )
 
 // autoDetectTimeout — короткий таймаут опроса GET {base_url}/models (Шаг 02).
@@ -87,24 +89,32 @@ func detectOne(ctx context.Context, cfg *Config, name string) DetectStatus {
 	return status
 }
 
-// fetchModels выполняет GET {base_url}/models с учётом контекста и таймаута,
-// возвращая список идентификаторов моделей (пустые id отбрасываются).
+// fetchModels выполняет GET {base_url}/models с учётом контекста и таймаута
+// одной попытки (autoDetectTimeout), повторяя временные сбои 429/500/503
+// не более одного раза (internal/httpretry, P3-6), и возвращает список
+// идентификаторов моделей (пустые id отбрасываются).
 func fetchModels(ctx context.Context, provider Provider) ([]string, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, autoDetectTimeout)
-	defer cancel()
-
 	endpoint := strings.TrimRight(provider.BaseURL, "/") + "/models"
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, fmt.Errorf("не удалось создать запрос к %s: %w", endpoint, err)
-	}
-	if provider.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+provider.APIKey)
-	}
+	resp, err := httpretry.Do(ctx, httpretry.Options{Attempts: 2}, func() (*http.Response, error) {
+		reqCtx, cancel := context.WithTimeout(ctx, autoDetectTimeout)
+		defer cancel()
 
-	resp, err := http.DefaultClient.Do(req)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return nil, fmt.Errorf("не удалось создать запрос к %s: %w", endpoint, err)
+		}
+		if provider.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+provider.APIKey)
+		}
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("GET %s: %w", endpoint, err)
+		}
+		return resp, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("GET %s: %w", endpoint, err)
+		return nil, err
 	}
 	defer resp.Body.Close()
 

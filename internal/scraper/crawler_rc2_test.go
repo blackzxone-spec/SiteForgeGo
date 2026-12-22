@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"siteforge/internal/fixtures"
+	"siteforge/internal/httpretry"
 	"siteforge/internal/storage"
 )
 
@@ -53,8 +54,9 @@ func a12Ctx(t *testing.T) context.Context {
 var a12PNG = append(append([]byte{}, pngSignature...), make([]byte, 64)...)
 
 // Тест 1. Деградация по кодам ответа: 429/500/503 пропускаются с
-// предупреждением, обход продолжается; ретраев нет (один запрос на URL);
-// 302-редирект захватывается по финальному URL и учитывается в перелинковке.
+// предупреждением, обход продолжается; повторы ограничены internal/httpretry
+// (P3-6: DefaultAttempts запросов на URL, затем деградация); 302-редирект
+// захватывается по финальному URL и учитывается в перелинковке.
 func TestA12StatusDegradation(t *testing.T) {
 	var mu sync.Mutex
 	counts := map[string]int{}
@@ -121,11 +123,15 @@ func TestA12StatusDegradation(t *testing.T) {
 		}
 	}
 
-	// Ретраев нет: каждый деградированный URL запрошен ровно один раз.
-	for _, p := range []string{"/p429", "/p500", "/p503", "/nothtml"} {
-		if counts[p] != 1 {
-			t.Errorf("запросов к %s = %d, ожидался 1 (повторных запросов нет)", p, counts[p])
+	// Повторы ограничены (P3-6): каждый деградированный URL (429/500/503)
+	// запрошен DefaultAttempts раз; «не HTML» — один (ретрай не положен).
+	for _, p := range []string{"/p429", "/p500", "/p503"} {
+		if counts[p] != httpretry.DefaultAttempts {
+			t.Errorf("запросов к %s = %d, ожидалось %d (ограниченный backoff P3-6)", p, counts[p], httpretry.DefaultAttempts)
 		}
+	}
+	if counts["/nothtml"] != 1 {
+		t.Errorf("запросов к /nothtml = %d, ожидался 1 (не-HTML не ретраится)", counts["/nothtml"])
 	}
 
 	// Перелинковка через 302: ссылка «/p302» → локальный файл цели.

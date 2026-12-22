@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -463,13 +464,21 @@ func validateRequest(req Request) error {
 	return nil
 }
 
-// defaultBackoff — экспоненциальная пауза: попытка n ждёт base * 2^(n-1).
+// defaultBackoff — экспоненциальная пауза с равным джиттером: попытка n ждёт
+// около base * 2^(n-1), равномерно в [d/2, d) — джиттер гасит одновременные
+// повторы параллельных слотов (P3-6).
+//
+// shortcut: go-openai APIError/RequestError не несут заголовков ответа, поэтому
+// Retry-After сервера здесь не учитывается (экспоненциальная пауза его
+// заменяет); апгрейд — при появлении заголовков в библиотеке или собственном
+// RoundTripper, сохраняющем Retry-After.
 func defaultBackoff(retry int) time.Duration {
 	d := defaultBackoffBase
 	for i := 1; i < retry; i++ {
 		d *= 2
 	}
-	return d
+	half := d / 2
+	return half + time.Duration(rand.Int64N(int64(half)+1))
 }
 
 // isRetriable классифицирует ошибку попытки. Ретраю (Шаг 13: «при сетевых

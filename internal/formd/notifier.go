@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/smtp"
@@ -44,6 +46,18 @@ type NotifierConfig struct {
 	QueueSize     int           // размер очереди (0 → 64)
 	RetryAttempts int           // попыток на канал (0 → 3)
 	RetryBackoff  time.Duration // базовая пауза ретрая (0 → 1s)
+}
+
+// permanentError помечает ошибку доставки, повтор которой бессмыслен:
+// клиентская ошибка 4xx, кроме 429 (исчерпание лимита — единственное
+// исключение, P3-6). Текст ошибки сохраняется без изменений.
+type permanentError struct{ error }
+
+func (e permanentError) Unwrap() error { return e.error }
+
+// isPermanentStatus — 4xx, кроме 429: повтор запроса заведомо бесполезен.
+func isPermanentStatus(code int) bool {
+	return code >= 400 && code < 500 && code != http.StatusTooManyRequests
 }
 
 // Notifier — асинхронная очередь внешних уведомлений с ретраями. Notify
@@ -213,10 +227,19 @@ func (n *Notifier) withRetries(ctx context.Context, fn func(context.Context) err
 		if err = fn(ctx); err == nil {
 			return
 		}
+		var pe permanentError
+		if errors.As(err, &pe) {
+			break // 4xx кроме 429: не зацикливаемся на постоянных ошибках (P3-6)
+		}
 		if attempt < attempts {
+			// Линейная пауза с равным джиттером (P3-6): RetryBackoff*attempt
+			// равномерно в [d/2, d].
+			d := n.cfg.RetryBackoff * time.Duration(attempt)
+			half := d / 2
+			d = half + time.Duration(rand.Int64N(int64(half)+1))
 			select {
 			case <-ctx.Done():
-			case <-time.After(n.cfg.RetryBackoff * time.Duration(attempt)):
+			case <-time.After(d):
 			}
 		}
 	}
@@ -298,7 +321,11 @@ func sendTelegram(ctx context.Context, cfg TelegramConfig, text string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("formd: telegram API вернул %d", resp.StatusCode)
+		err := fmt.Errorf("formd: telegram API вернул %d", resp.StatusCode)
+		if isPermanentStatus(resp.StatusCode) {
+			return permanentError{err}
+		}
+		return err
 	}
 	return nil
 }
@@ -316,7 +343,11 @@ func postWebhook(ctx context.Context, url, text string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("formd: вебхук вернул %d", resp.StatusCode)
+		err := fmt.Errorf("formd: вебхук вернул %d", resp.StatusCode)
+		if isPermanentStatus(resp.StatusCode) {
+			return permanentError{err}
+		}
+		return err
 	}
 	return nil
 }
