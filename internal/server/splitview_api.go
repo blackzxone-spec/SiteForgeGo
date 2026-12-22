@@ -237,13 +237,15 @@ func (a *SplitViewAPI) handleVisualDiff(w http.ResponseWriter, r *http.Request) 
 		maxPct = *req.MaxDiffPercent
 	}
 
-	// Fail-closed без 502: проекты HTTP-краулера не имеют donor/ — снапшот
-	// донора и рабочая копия обязаны существовать до съёмки (32b, прогон 32a).
+	// Fail-closed без 502: снапшот донора (donor/index.html — пишется краулером
+	// при захвате, P1-2) и рабочая копия обязаны существовать до съёмки;
+	// отсутствие снапшота — 409 (захват не выполнялся или не завершён),
+	// а не ошибка съёмки (32b, прогон 32a).
 	donorFile := filepath.Join(a.mgr.ProjectDir(project), storage.DirDonor, "index.html")
 	workingFile := filepath.Join(a.mgr.ProjectDir(project), storage.DirWorking, "index.html")
 	if _, err := os.Stat(donorFile); err != nil {
 		writeJSONError(w, http.StatusConflict,
-			"splitview: донорский снапшот отсутствует (donor/index.html) — проект собран HTTP-краулером без донорского каталога, визуальная регрессия недоступна")
+			"splitview: донорский снапшот отсутствует (donor/index.html) — захват не выполнялся или не завершён, визуальная регрессия недоступна")
 		return
 	}
 	if _, err := os.Stat(workingFile); err != nil {
