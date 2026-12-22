@@ -295,9 +295,11 @@ func TestVisualDiffWidthsValidation(t *testing.T) {
 	}
 }
 
-// TestVisualDiffMissingSnapshot — регрессия 32b (прогон 32a): проект
-// HTTP-краулера без donor/ (или без working/) обязан получать понятный 409
-// вместо 502 ERR_FILE_NOT_FOUND, и съёмка не вызывается.
+// TestVisualDiffMissingSnapshot — регрессия 32b (прогон 32a): проект, у которого
+// донорский снапшот искусственно отсутствует (donor/index.html пишется краулером
+// при захвате, P1-2; захват не выполнялся или не завершён) либо нет рабочей
+// копии, обязан получать понятный 409 вместо 502 ERR_FILE_NOT_FOUND,
+// и съёмка не вызывается.
 func TestVisualDiffMissingSnapshot(t *testing.T) {
 	m := storage.NewManagerAt(t.TempDir())
 	shot := &splitViewShot{t: t}
@@ -329,7 +331,8 @@ func TestVisualDiffMissingSnapshot(t *testing.T) {
 		return resp
 	}
 
-	// Краулер-проект: working/ есть, donor/ нет.
+	// Снапшот отсутствует: working/ есть, donor/ нет (захват не выполнялся
+	// или не завершён).
 	seedSplitViewProject(t, m, "crawler-proj", false)
 	resp := request("crawler-proj", `{"widths":[1440]}`)
 	defer resp.Body.Close()
