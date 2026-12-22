@@ -334,7 +334,12 @@
     const data = result.data || {};
     renderBlockers(data.blockers);
     const draft = data.draft === true ? " (черновик — не для публикации)" : "";
-    setStatus(`Сборка готова: ${data.out_dir || ""}${draft}`, data.draft === true ? "warn" : "ok");
+    // Путь к архиву из контракта deploy/build (A7/P2-9): показываем его в статусе.
+    const zip = data.zip_path ? `, архив: ${data.zip_path}` : "";
+    setStatus(
+      `Сборка готова: ${data.out_dir || ""}${draft}${zip}`,
+      data.draft === true ? "warn" : "ok",
+    );
   }
 
   async function onSSHDeploy() {

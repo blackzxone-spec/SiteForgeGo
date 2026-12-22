@@ -112,8 +112,10 @@ func (j *Journal) Append(sub *Submission) (int, error) {
 	if err := writeAtomicFile(path, data, 0o600); err != nil {
 		return 0, err
 	}
-	// Счётчик персистим best-effort: при его потере номер восстановится
-	// сканом каталога, поэтому ошибку здесь не возвращаем.
+	// Счётчик персистим best-effort (A7/P2-9): при сбое записи номер не теряется —
+	// recoverNumber при рестарте берёт max(counter, скан каталога), а страж
+	// коллизий в Append не даёт переиспользовать занятый номер; регрессия —
+	// TestStaleCounterRecoveredByScan в formd_test.go.
 	_ = writeAtomicFile(filepath.Join(j.Dir, "counter"), []byte(strconv.Itoa(sub.ID)+"\n"), 0o600)
 	j.n = sub.ID
 	return sub.ID, nil

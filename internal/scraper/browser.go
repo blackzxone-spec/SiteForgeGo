@@ -10,6 +10,14 @@
 // Регламент REVERSE_ENGINEERING.md: в репозиторий не попадают *.har, *.py,
 // браузерные профили и сырые дампы трафика; артефакты захвата хранятся только
 // в каталоге проекта <OutDir>/donor/.
+//
+// Публичный API пакета (A7/P2-9): наряду с точками входа движка экспортируются
+// и вспомогательные функции — они задокументированы как публичный API пакета,
+// покрыты тестами того же пакета и предназначены для повторного использования:
+// BuildCSSOMFile, BuildURLMap, CSSRefs, IsSameOrigin, NormalizeURL,
+// ResolveBrowserPath, ResolveRef, RewriteCSS, SEOSlugFromPath,
+// StripURLFragment, TokenizeCSS, UniqueSlug, WriteArtifacts. Пакет лежит в
+// internal/ и не может импортироваться извне модуля.
 package scraper
 
 import (
