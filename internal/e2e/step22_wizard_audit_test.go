@@ -622,6 +622,49 @@ func TestStep22WizardAudit(t *testing.T) {
 		inlineReplace("audit-links-list", "sf-fact-003", "Заменить", "https://school.example/page")
 	})
 
+	// 10b. F5/UX-08: поведение инлайн-поля — невалидный URL не отправляется
+	// (Enter → warn «Требуется абсолютный URL», поле остаётся открытым, предзаполнено
+	// текущим URL), «Отмена» закрывает поле, валидный URL уходит по клавише Enter.
+	linkEval := func(js string) string {
+		t.Helper()
+		obj, err := page.Eval(fmt.Sprintf(`() => { %s }`, js))
+		if err != nil {
+			t.Fatalf("инлайн-поле ссылки (UX-08): %v", err)
+		}
+		if obj == nil {
+			t.Fatalf("инлайн-поле ссылки (UX-08): пустой результат")
+		}
+		return obj.Value.Str()
+	}
+	openLinkEditor := `const b = [...document.querySelectorAll("#audit-links-list button")].find(x => x.dataset.actionId === "sf-fact-003" && x.textContent === "Заменить"); if (!b) return "missing"; b.click();`
+	got := linkEval(openLinkEditor + `
+	const li = b.closest("li");
+	const input = li.querySelector("input.inline-replace-input");
+	if (!input) return "no-input";
+	const prefill = input.value;
+	input.value = "school.example/page";
+	input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+	return JSON.stringify({ prefill, open: li.querySelector("input.inline-replace-input") !== null, status: document.getElementById("audit-status").textContent, cls: document.getElementById("audit-status").className });`)
+	if want := `{"prefill":"https://school.example/page","open":true,"status":"Требуется абсолютный URL http:// или https://.","cls":"insp-status insp-status-warn"}`; got != want {
+		t.Errorf("инлайн-поле (UX-08, невалидный URL + Enter): %s, хочу %s", got, want)
+	}
+	got = linkEval(`const box = document.querySelector("#audit-links-list .inline-replace"); if (!box) return "no-editor";
+	[...box.querySelectorAll("button")].find(x => x.textContent === "Отмена").click();
+	return JSON.stringify({ open: document.querySelector("#audit-links-list .inline-replace") !== null });`)
+	if got != `{"open":false}` {
+		t.Errorf("инлайн-поле (UX-08, «Отмена»): %s, хочу `{\"open\":false}`", got)
+	}
+	doMutation("замена ссылки клавишей Enter (F5/UX-08)", func() bool {
+		return strings.Contains(domText(`document.getElementById("audit-links-list").textContent`), "https://school.example/second")
+	}, func() {
+		linkEval(openLinkEditor + `
+	const input = b.closest("li").querySelector("input.inline-replace-input");
+	if (!input) return "no-input";
+	input.value = "https://school.example/second";
+	input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+	return "submitted";`)
+	})
+
 	// 11. Живой пересчёт Deploy Gate: badge ok «готов», 0 блокеров.
 	waitFor(30*time.Second, "#deploy-gate готов (badge ok)", func() bool {
 		return domText(`document.getElementById("deploy-gate").textContent`) == "готов" &&

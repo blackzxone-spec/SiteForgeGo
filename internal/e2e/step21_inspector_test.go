@@ -537,6 +537,13 @@ func TestStep21InspectorDiffPreview(t *testing.T) {
 	waitFor(30*time.Second, "iframe перезагружен с ?sf_rev=3", func() bool {
 		return strings.Contains(domText(`document.getElementById("preview").getAttribute("src")`), "sf_rev=3")
 	})
+	// F5/IX-16: при перезагрузке кадра выделение сбрасывается в «—» и класс
+	// .selected снят — старое «Выбран …» не висит над новым кадром. Контракт
+	// Шага 20 не нарушен: свежий выбор придёт новым сообщением SF_SELECT.
+	waitFor(10*time.Second, "сброс выделения после перезагрузки кадра (F5/IX-16)", func() bool {
+		return domText(`JSON.stringify({ text: document.getElementById("select-block").textContent, selected: document.getElementById("select-block").classList.contains("selected") })`) ==
+			`{"text":"—","selected":false}`
+	})
 	waitFor(30*time.Second, "новый текст блока виден в DOM iframe", func() bool {
 		return strings.TrimSpace(frameTextEval(10*time.Second, `document.querySelector(".sf-blk-003").textContent`)) == "Новый абзац"
 	})

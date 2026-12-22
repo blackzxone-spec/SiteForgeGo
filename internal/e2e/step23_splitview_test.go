@@ -130,6 +130,18 @@ func TestStep23SplitView(t *testing.T) {
 	m := storage.NewManagerAt(t.TempDir())
 	const projectID = "e2e-step23"
 	seedStep23Project(t, m, projectID)
+	// F5/UX-14 стенд: проект БЕЗ снапшота донора (существует только working/):
+	// visual-diff для него отвечает 409 «Донорская копия сайта недоступна»
+	// с причиной и действием (splitview_api.go: os.Stat(donor/index.html)).
+	const noDonorProject = "e2e-step23-nodonor"
+	if _, err := m.Init(noDonorProject, "Фикстура Шага 23 (без донора)", "https://donor.invalid/"); err != nil {
+		t.Fatalf("Init(%s): %v", noDonorProject, err)
+	}
+	if err := m.Mutate(noDonorProject, "build_working", func(tx *storage.Tx) error {
+		return tx.WriteFile(filepath.Join(storage.DirWorking, "index.html"), []byte(step23FixtureHTML(true)), 0o644)
+	}); err != nil {
+		t.Fatalf("Mutate(%s build_working): %v", noDonorProject, err)
+	}
 
 	// --- Стенд: UI из embed.FS + heartbeat + SplitViewAPI (GET /splitview,
 	// POST /visual-diff); LLM-контур в этой вкладке не задействован.
@@ -484,4 +496,32 @@ func TestStep23SplitView(t *testing.T) {
 		t.Errorf("ответы >= 400 (%d): %v", len(badResponses), badResponses)
 	}
 	mu.Unlock()
+
+	// 7. F5/UX-14: 409 от visual-diff (нет снапшота донора) — нейтральный
+	// бейдж «—» (не «Ошибка»: это состояние проекта, а не сбой) и текст сервера
+	// с причиной и действием как warn. Проверка «0 ошибок» выше уже выполнена:
+	// ожидаемый 409 этой фазы на неё не влияет.
+	if err := page.Navigate(baseURL + "/?project=" + noDonorProject); err != nil {
+		t.Fatalf("навигация на проект без донора: %v", err)
+	}
+	waitFor(30*time.Second, "бейдж API: подключено (проект без донора)", func() bool {
+		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: подключено")
+	})
+	click(`button.tab[data-tab="splitview"]`)
+	waitFor(15*time.Second, "панель Split-View видима (проект без донора)", func() bool {
+		return domText(`document.getElementById("panel-splitview").hidden`) == "false"
+	})
+	click("#splitview-diff-btn")
+	waitFor(30*time.Second, "warn с причиной 409 (донор недоступен)", func() bool {
+		return strings.Contains(domText(`document.getElementById("splitview-diff-results").textContent`), "Донорская копия сайта недоступна")
+	})
+	if got := domText(`document.getElementById("splitview-diff-badge").textContent + "|" + document.getElementById("splitview-diff-badge").className`); got != "—|badge" {
+		t.Errorf("бейдж после 409 = %q, хочу «—|badge» (нейтральный, не «Ошибка»)", got)
+	}
+	if got := domText(`String(document.querySelector("#splitview-diff-results .insp-status-warn") !== null)`); got != "true" {
+		t.Errorf("текст 409 не в warn-абзаце: .insp-status-warn не найден")
+	}
+	if warn := domText(`document.getElementById("splitview-diff-results").textContent`); !strings.Contains(warn, "Повторите захват сайта") {
+		t.Errorf("в тексте 409 нет действия («Повторите захват сайта»): %q", warn)
+	}
 }

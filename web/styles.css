@@ -76,6 +76,9 @@ body {
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   white-space: nowrap;
+  /* F-2: containing block для position:absolute legend.visually-hidden —
+     легенда не растягивает document.scrollWidth. */
+  position: relative;
 }
 
 /* F5/VIS-12: элементы тулбара не сжимаются — одна строка без схлопывания
@@ -413,6 +416,9 @@ body {
     border-left: 0;
     border-top: 1px solid var(--border);
     max-height: 30vh;
+    /* F-1: grid-колонка не держит min-content табов (434px) —
+       внутренний горизонтальный скролл вкладок на 390–420px. */
+    min-width: 0;
   }
   /* F4/AA-11: touch-таргеты ≥44px (WCAG 2.5.5) на узких экранах. */
   .tab,
