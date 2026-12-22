@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -156,10 +157,16 @@ func NewLocalizer(client *http.Client, mgr *storage.Manager, projectID string) (
 }
 
 // fetchedAsset — результат одной выкачки (внутреннее состояние конвейера).
+// Тело в памяти удерживается только для CSS (нужны извлечение ссылок,
+// переписывание и рекурсия); прочие классы streams-копируются в временный
+// файл на диске (P3-7): размер и sha256 вычисляются при копировании.
 type fetchedAsset struct {
 	url         string
 	kind        assetKind
-	body        []byte
+	body        []byte // тело в памяти: только CSS
+	streamPath  string // временный файл с телом (не-CSS); пусто для CSS/заглушек/ошибок
+	size        int64  // размер потокового тела
+	sum         string // sha256 потокового тела (hex)
 	contentType string
 	err         string // ошибка скачивания (пустая — успех)
 	tooLarge    bool   // ресурс сверх лимита 15 МБ — заглушка
@@ -241,6 +248,15 @@ func (l *Localizer) Localize(ctx context.Context, opts LocalizeOptions) (*Locali
 
 	// Параллельная выкачка (worker pool; вложенные CSS — рекурсией воркера).
 	state := newDownloadState()
+	// P3-7: очистка временных файлов стриминга на ЛЮБОМ пути возврата
+	// (включая ошибки и отмену ctx); выполняется после завершения воркеров.
+	defer func() {
+		for _, fa := range state.snapshot() {
+			if fa.streamPath != "" {
+				os.Remove(fa.streamPath)
+			}
+		}
+	}()
 	jobs := make(chan string, assetQueueCapacity)
 	var wg sync.WaitGroup
 	for w := 0; w < assetWorkerCount; w++ {
@@ -446,8 +462,12 @@ func (l *Localizer) fetchTree(ctx context.Context, rawURL string, depth int, sta
 // fetch выполняет HTTP-запрос через SSRF-защищённый клиент с лимитом
 // MaxAssetSize: предпроверка Content-Length и потоковый LimitReader
 // (лимит+1 байт — переполнение детектируется без выкачки всего тела).
-// Временные сбои 429/500/503 повторяются с ограниченным backoff
-// (internal/httpretry, P3-6); строковый контракт ошибки ресурса сохранён.
+// P3-7: тело не-CSS потоково копируется (io.Copy, ограниченный буфер) в
+// временный файл на диске, sha256 и размер вычисляются при копировании;
+// тело CSS удерживается в памяти (немедленно нужны извлечение ссылок,
+// переписывание и рекурсия fetchTree). Временные сбои 429/500/503
+// повторяются с ограниченным backoff (internal/httpretry, P3-6); строковый
+// контракт ошибки ресурса сохранён.
 func (l *Localizer) fetch(ctx context.Context, rawURL string) *fetchedAsset {
 	// Один бюджет таймаута на весь ресурс (включая повторы P3-6): контекст
 	// живёт до чтения тела, как и до введения ретраев.
@@ -479,14 +499,47 @@ func (l *Localizer) fetch(ctx context.Context, rawURL string) *fetchedAsset {
 	if resp.ContentLength > MaxAssetSize {
 		return &fetchedAsset{url: rawURL, kind: kind, contentType: contentType, tooLarge: true}
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxAssetSize+1))
+	if kind == kindCSS {
+		// CSS: тело нужно в памяти сразу (рекурсия fetchTree, переписывание);
+		// лимит сохранён: лимит+1 байт, переполнение — заглушка.
+		body, err := io.ReadAll(io.LimitReader(resp.Body, MaxAssetSize+1))
+		if err != nil {
+			return &fetchedAsset{url: rawURL, err: fmt.Sprintf("чтение тела: %v", err)}
+		}
+		if int64(len(body)) > MaxAssetSize {
+			return &fetchedAsset{url: rawURL, kind: kind, contentType: contentType, tooLarge: true}
+		}
+		return &fetchedAsset{url: rawURL, kind: kind, body: body, contentType: contentType}
+	}
+	// P3-7: не-CSS тело потоково копируется в временный файл (io.Copy,
+	// ограниченный буфер): тело не удерживается в памяти целиком; sha256
+	// и размер вычисляются при копировании. При ошибке или переполнении
+	// лимита временный файл удаляется (очистка при ошибке).
+	tmp, err := os.CreateTemp("", "siteforge-asset-*")
 	if err != nil {
 		return &fetchedAsset{url: rawURL, err: fmt.Sprintf("чтение тела: %v", err)}
 	}
-	if int64(len(body)) > MaxAssetSize {
+	tmpName := tmp.Name()
+	hasher := sha256.New()
+	n, copyErr := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(resp.Body, MaxAssetSize+1))
+	closeErr := tmp.Close()
+	if copyErr != nil {
+		os.Remove(tmpName)
+		return &fetchedAsset{url: rawURL, err: fmt.Sprintf("чтение тела: %v", copyErr)}
+	}
+	if closeErr != nil {
+		os.Remove(tmpName)
+		return &fetchedAsset{url: rawURL, err: fmt.Sprintf("чтение тела: %v", closeErr)}
+	}
+	if n > MaxAssetSize {
+		os.Remove(tmpName) // переполнение: временный файл удалён, ресурс — заглушка
 		return &fetchedAsset{url: rawURL, kind: kind, contentType: contentType, tooLarge: true}
 	}
-	return &fetchedAsset{url: rawURL, kind: kind, body: body, contentType: contentType}
+	sum := hasher.Sum(nil)
+	return &fetchedAsset{
+		url: rawURL, kind: kind, contentType: contentType,
+		streamPath: tmpName, size: n, sum: hex.EncodeToString(sum),
+	}
 }
 
 // localAssetPath вычисляет детерминированный проект-относительный путь для
@@ -750,17 +803,24 @@ func buildRegistry(urls []string, results map[string]*fetchedAsset, localPaths m
 			})
 			stubs = append(stubs, u)
 		default:
-			body := fa.body
-			if rewritten, ok := rewrittenCSS[u]; ok {
-				body = []byte(rewritten)
+			// P3-7: потоковое тело (не-CSS) — хэш и размер вычислены при
+			// копировании; тело в памяти (CSS/переписанный) — хэшируются здесь.
+			size, sumHex := fa.size, fa.sum
+			if fa.streamPath == "" {
+				body := fa.body
+				if rewritten, ok := rewrittenCSS[u]; ok {
+					body = []byte(rewritten)
+				}
+				size = int64(len(body))
+				sumHex = sum(body)
 			}
 			registry.Assets = append(registry.Assets, storage.Asset{
 				Path:     p,
 				Origin:   storage.OriginDonorUnverified,
 				URL:      u,
 				MIMEType: fa.contentType,
-				Size:     int64(len(body)),
-				SHA256:   sum(body),
+				Size:     size,
+				SHA256:   sumHex,
 			})
 		}
 	}
@@ -771,12 +831,22 @@ func buildRegistry(urls []string, results map[string]*fetchedAsset, localPaths m
 // транзакцией storage.Mutate (снимок rev_ + WAL). Существующий реестр
 // мержится: новые записи заменяют старые по URL донора.
 func (l *Localizer) persistAssets(localPaths map[string]string, results map[string]*fetchedAsset, rewrittenCSS map[string]string, registry storage.AssetRegistry) error {
-	// Файлы для записи: URL → тело (для CSS — переписанное; заглушки — заглушка).
+	// Файлы для записи: URL → тело. P3-7: тела не-CSS не удерживаются в
+	// памяти — потоково копируются из временных файлов (src, открываются
+	// до транзакции); заглушки и CSS пишутся из памяти как ранее.
 	type fileWrite struct {
 		path string
-		data []byte
+		data []byte   // заглушки и CSS
+		src  *os.File // временный файл с телом (не-CSS); иначе nil
 	}
 	var writes []fileWrite
+	defer func() {
+		for _, w := range writes {
+			if w.src != nil {
+				w.src.Close()
+			}
+		}
+	}()
 	urls := make([]string, 0, len(results))
 	for u := range results {
 		urls = append(urls, u)
@@ -788,15 +858,22 @@ func (l *Localizer) persistAssets(localPaths map[string]string, results map[stri
 			continue
 		}
 		p := localPaths[u]
-		if fa.tooLarge {
+		switch {
+		case fa.tooLarge:
 			writes = append(writes, fileWrite{path: p, data: []byte(stubContent)})
-			continue
+		case fa.streamPath != "":
+			src, err := os.Open(fa.streamPath)
+			if err != nil {
+				return fmt.Errorf("scraper: запись ресурса %s: %w", p, err)
+			}
+			writes = append(writes, fileWrite{path: p, src: src})
+		default:
+			body := fa.body
+			if rewritten, ok := rewrittenCSS[u]; ok {
+				body = []byte(rewritten)
+			}
+			writes = append(writes, fileWrite{path: p, data: body})
 		}
-		body := fa.body
-		if rewritten, ok := rewrittenCSS[u]; ok {
-			body = []byte(rewritten)
-		}
-		writes = append(writes, fileWrite{path: p, data: body})
 	}
 
 	return l.mgr.Mutate(l.projectID, "localize_assets", func(tx *storage.Tx) error {
@@ -827,7 +904,13 @@ func (l *Localizer) persistAssets(localPaths map[string]string, results map[stri
 		sort.Slice(final, func(i, j int) bool { return final[i].Path < final[j].Path })
 
 		for _, w := range writes {
-			if err := tx.WriteFile(w.path, w.data, 0o644); err != nil {
+			var err error
+			if w.src != nil {
+				err = tx.WriteFileStream(w.path, w.src, 0o644)
+			} else {
+				err = tx.WriteFile(w.path, w.data, 0o644)
+			}
+			if err != nil {
 				return fmt.Errorf("scraper: запись ресурса %s: %w", w.path, err)
 			}
 		}

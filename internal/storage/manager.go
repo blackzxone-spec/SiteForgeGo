@@ -1,9 +1,11 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -172,11 +174,18 @@ func (tx *Tx) resolve(rel string) (string, error) {
 
 // WriteFile атомарно записывает файл относительно корня проекта.
 func (tx *Tx) WriteFile(rel string, data []byte, perm os.FileMode) error {
+	return tx.WriteFileStream(rel, bytes.NewReader(data), perm)
+}
+
+// WriteFileStream — потоковый вариант WriteFile (P3-7): источник читателя
+// копируется через io.Copy во временный файл в каталоге проекта с той же
+// атомарностью (WriteAtomicStream); тело целиком в памяти не удерживается.
+func (tx *Tx) WriteFileStream(rel string, r io.Reader, perm os.FileMode) error {
 	path, err := tx.resolve(rel)
 	if err != nil {
 		return err
 	}
-	return WriteAtomic(path, data, perm)
+	return WriteAtomicStream(path, r, perm)
 }
 
 // WriteJSON атомарно записывает JSON-документ относительно корня проекта.

@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -12,6 +14,14 @@ import (
 // Гарантия: читатель видит либо старое содержимое, либо новое целиком;
 // на пути ошибки целевой файл не повреждается, временный файл удаляется.
 func WriteAtomic(path string, data []byte, perm os.FileMode) error {
+	return WriteAtomicStream(path, bytes.NewReader(data), perm)
+}
+
+// WriteAtomicStream — потоковый вариант WriteAtomic (P3-7): источник копируется
+// через io.Copy (ограниченный буфер) во временный файл в той же директории с
+// теми же гарантиями: Chmod + Sync + os.Rename; на пути ошибки целевой файл не
+// повреждается, временный файл удаляется. Тело целиком в памяти не удерживается.
+func WriteAtomicStream(path string, r io.Reader, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("storage: не удалось создать каталог %s: %w", dir, err)
@@ -36,7 +46,7 @@ func WriteAtomic(path string, data []byte, perm os.FileMode) error {
 		tmp.Close()
 		return fmt.Errorf("storage: не удалось установить права %o для %s: %w", perm, tmpName, err)
 	}
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := io.Copy(tmp, r); err != nil {
 		tmp.Close()
 		return fmt.Errorf("storage: не удалось записать %s: %w", tmpName, err)
 	}
