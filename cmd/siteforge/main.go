@@ -255,6 +255,11 @@ func runDesktop(opts *options, web embed.FS) error {
 	}
 	server.NewJobsAPI(runner).Register(uiMux)
 
+	// P1-3 (v1.0.1): создание проекта и запуск захвата донора
+	// (storage.Manager.Init, scraper.Capture через jobs.Runner). Регистрация
+	// до APIServer.Start: маршруты /api/* наследуют X-SF-Token и Host/Origin.
+	server.NewProjectsAPI(mgr, runner).Register(uiMux)
+
 	// Шаг 21a: эндпоинты панели правки блока (состояние блока sf-blk-XXX,
 	// предпросмотр и применение AI-патча с проверкой base_rev, прямые
 	// детерминированные правки, загрузка изображений, Undo/Redo). AI-редактор
