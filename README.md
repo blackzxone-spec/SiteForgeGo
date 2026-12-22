@@ -61,6 +61,30 @@ docker build -t siteforge .
 docker run --rm siteforge --help
 ```
 
+### Серверный режим (`--server` / Docker)
+
+`siteforge --server --port <порт> --auth-user <имя> --auth-pass <пароль>` (режим по умолчанию
+у Docker-образа) отдаёт только встроенный UI: статику `web/` и эндпоинт `/heartbeat` под
+обязательной Basic Auth. API-слой проектов (`/api/projects`, `jobs/capture`, Deploy Gate и т.д.,
+в десктопном режиме — `:8787` c токеном `X-SF-Token`) и AI-слой в серверном режиме НЕ монтируются:
+полный функционал (захват, мастер обезличивания, редактор блоков, аудит, SSH-деплой) доступен
+в десктопном режиме (окно в системном браузере + локальный APIServer + превью `:8788` + пул LLM).
+Фронтенд в серверном режиме деградирует честно: вкладки без API сообщают о его недоступности,
+без сбоев и паник.
+
+### Отклонения от ТЗ Шага 29 (упаковка/доки)
+
+Нефункциональные отклонения от `steps/29_packaging_github_docs.md`, принятые осознанно
+(аудит A6 §2, запись P2-6):
+
+1. `PKGBUILD` лежит в корне репозитория, а не в `packaging/arch/` (конвенция makepkg:
+   PKGBUILD рядом с тарболом).
+2. Нет `.desktop`-файла с `StartupWMClass` (SiteForge — CLI/серверное приложение, не GUI-ярлык).
+3. Deb-сборщик — `scripts/build-deb.sh`, а не `packaging/deb/build_deb.sh`.
+4. Нет `docker-compose.yml` (одному контейнеру оркестрация не нужна).
+5. В `ENTRYPOINT` Dockerfile нет флага `--server` (режим передаётся флагами при `docker run`).
+6. `README.md` только на русском (ТЗ требовало русский и английский).
+
 ## Безопасность и настройка
 
 - Конфигурация LLM — слоты в `config.json` (base_url/api_key/model_id/timeout/reasoning),

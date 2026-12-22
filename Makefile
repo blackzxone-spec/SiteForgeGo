@@ -14,7 +14,7 @@ PREFIX ?= /usr/local
 
 all: build
 
-## build: статическая сборка бинарников (CGO_ENABLED=0, -s -w)
+## build: статическая сборка бинарников (CGO_ENABLED=0, -trimpath, -s -w)
 ## cmd/siteforge появляется на Шаге 04, cmd/formd — на Шаге 25;
 ## ещё не созданные входные точки пропускаются с явным сообщением.
 build:
@@ -22,7 +22,7 @@ build:
 	@for app in siteforge formd; do \
 		if ls cmd/$$app/*.go >/dev/null 2>&1; then \
 			echo "build: dist/$$app"; \
-			CGO_ENABLED=0 $(GO) build -ldflags="$(LDFLAGS)" -o "dist/$$app" "./cmd/$$app" || exit 1; \
+			CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o "dist/$$app" "./cmd/$$app" || exit 1; \
 		else \
 			echo "build: cmd/$$app — входная точка ещё не создана, пропуск"; \
 		fi; \
