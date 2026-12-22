@@ -237,6 +237,14 @@ func (a *SplitViewAPI) handleVisualDiff(w http.ResponseWriter, r *http.Request) 
 		maxPct = *req.MaxDiffPercent
 	}
 
+	// P2-8: прокси-чтения working/ (Stat-препроверка + file:// съёмка браузера)
+	// сериализуются с Undo/Redo (restore переименовывает каталог): без RLock
+	// съёмка могла бы поймать окно переименования ошибкой file:// вместо
+	// честного 409. Цена — Undo/Redo ждут завершения съёмки (секунды, не часы:
+	// предел одного цикла задаёт splitViewShotTimeout).
+	a.mgr.ReadLock(project)
+	defer a.mgr.ReadUnlock(project)
+
 	// Fail-closed без 502: снапшот донора (donor/index.html — пишется краулером
 	// при захвате, P1-2) и рабочая копия обязаны существовать до съёмки;
 	// отсутствие снапшота — 409 (захват не выполнялся или не завершён),

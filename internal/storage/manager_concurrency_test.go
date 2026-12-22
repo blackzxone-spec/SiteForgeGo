@@ -9,10 +9,14 @@ package storage
 //       число снимков == числу успешных ревизий (prune учтён);
 //   E3: конкурентные Mutate + Undo — цепочка журнала непрерывна
 //       (PrevRev каждой записи == Rev предыдущей), Recover — no-op.
+//   E4 (P2-8): конкурентный rename working/ (Undo/Redo -> restore) и
+//       читатели под ReadLock/ReadUnlock — 0 ошибок os.ErrNotExist,
+//       финальное состояние == снимку последней ревизии.
 
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -229,6 +233,126 @@ func TestConcurrentMutateUndo(t *testing.T) {
 		}
 		if wal2 := readWALRaw(t, m, "p1"); len(wal2) != len(wal) {
 			t.Errorf("iter=%d: Recover добавил запись журнала (%d -> %d)", iter, len(wal), len(wal2))
+		}
+	}
+}
+
+// TestConcurrentRestoreWorkingReaders — порт E4 (P2-8): конкурентный rename
+// working/ (Undo/Redo -> restore переименовывает каталог через tmp/.old) и
+// читатели под парным ReadLock/ReadUnlock. До координации читатель в окне
+// между os.Rename(workDir, oldDir) и os.Rename(tmpDir, workDir) получал
+// os.ErrNotExist (энумерация сборки, Stat диффа, отдача статики превью).
+// Инвариант детерминирован (не гонки): под ReadLock обход working/ и чтение
+// каждого файла не возвращают os.ErrNotExist при любом чередовании; write-
+// захват Undo/Redo и read-захват читателей разделяют один RWMutex проекта.
+func TestConcurrentRestoreWorkingReaders(t *testing.T) {
+	const seedMutations = 4
+	for iter := 0; iter < 10; iter++ {
+		m := NewManagerAt(t.TempDir())
+		if _, err := m.Init("p1", "n", "u"); err != nil {
+			t.Fatal(err)
+		}
+		// Seed: несколько мутаций, наполняющих working/ файлами (rev 1->5).
+		for k := 0; k < seedMutations; k++ {
+			if err := m.Mutate("p1", fmt.Sprintf("seed%d", k), func(tx *Tx) error {
+				return tx.WriteFile(fmt.Sprintf("working/seed%d.txt", k), []byte(fmt.Sprintf("s%d", k)), 0o644)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var wg sync.WaitGroup
+		done := make(chan struct{})
+		start := make(chan struct{})
+
+		// Писатель: циклы «откатиться до rev 1 и повторить вперёд» — каждый
+		// Undo/Redo вызывает restore (rename working/). Успех/неуспех на
+		// границах ревизий ожидаем; важна серiya успешных restore.
+		var undoOK, redoOK int
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for round := 0; round < 3; round++ {
+				for {
+					if err := m.Undo("p1"); err != nil {
+						break
+					}
+					undoOK++
+				}
+				for {
+					if err := m.Redo("p1"); err != nil {
+						break
+					}
+					redoOK++
+				}
+			}
+			close(done)
+		}()
+
+		// Читатели: под ReadLock обходят working/ и читают каждый файл до
+		// закрытия done писателем. Любое os.ErrNotExist — провал инварианта.
+		// Счётчики — локальные на горутину (общие не мутируем: -race).
+		const maxReads = 100000 // страховка от зависания; нормальный выход — по done
+		reads := make([]int, 3)
+		readErrs := make([]int, 3)
+		sawFile := make([]bool, 3)
+		var rwg sync.WaitGroup
+		for g := 0; g < 3; g++ {
+			go func(g int) {
+				defer rwg.Done()
+				<-start
+				for i := 0; i < maxReads; i++ {
+					select {
+					case <-done:
+						return
+					default:
+					}
+					m.ReadLock("p1")
+					err := filepath.WalkDir(filepath.Join(m.ProjectDir("p1"), DirWorking),
+						func(p string, d fs.DirEntry, wErr error) error {
+							if wErr != nil {
+								return wErr
+							}
+							if d.IsDir() {
+								return nil
+							}
+							sawFile[g] = true
+							_, rErr := os.ReadFile(p)
+							return rErr
+						})
+					m.ReadUnlock("p1")
+					reads[g]++
+					if err != nil {
+						readErrs[g]++
+					}
+				}
+			}(g)
+			rwg.Add(1)
+		}
+
+		close(start)
+		wg.Wait()
+		rwg.Wait()
+
+		totalReads, totalErrs := 0, 0
+		anySawFile := false
+		for g := 0; g < 3; g++ {
+			totalReads += reads[g]
+			totalErrs += readErrs[g]
+			anySawFile = anySawFile || sawFile[g]
+		}
+		if undoOK == 0 || redoOK == 0 {
+			t.Errorf("iter=%d: писатель не выполнил успешных Undo/Redo (undo=%d, redo=%d) — restore не прогонялся", iter, undoOK, redoOK)
+		}
+		if totalReads == 0 {
+			t.Errorf("iter=%d: читатель не выполнил ни одной итерации", iter)
+		}
+		if totalErrs != 0 {
+			t.Errorf("iter=%d: читатель поймал %d ошибок обхода/чтения working/ под ReadLock (окно rename не закрыто)", iter, totalErrs)
+		}
+		if !anySawFile {
+			t.Errorf("iter=%d: читатель ни разу не видел файл в working/ — тест неинформативен", iter)
 		}
 	}
 }

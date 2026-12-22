@@ -35,6 +35,12 @@ type PreviewServer struct {
 	sessionNonce string
 	httpSrv      *http.Server
 	actualAddr   string
+	// readAcquire/readRelease — парная координация отдаваемым из working/
+	// файлам с мутациями проекта (P2-8): захват под per-project RLock
+	// storage.Manager, чтобы restore (Undo/Redo) не переименовывал working/
+	// во время served-чтения. nil (по умолчанию) — отдача без координации.
+	readAcquire func()
+	readRelease func()
 }
 
 // NewPreviewServer создаёт сервер превью для каталога working/ проекта;
@@ -80,6 +86,27 @@ func (s *PreviewServer) SetDonorDir(dir string) error {
 	}
 	s.donorDir = dir
 	return nil
+}
+
+// SetReadLock задаёт координацию чтений превью с мутациями проекта (P2-8):
+// acquire вызывается на каждый запрос перед отдачей статики working/,
+// release — по её завершении (обычно mgr.ReadLock/mgr.ReadUnlock выбранного
+// проекта). Вызвать до Start; оба аргумента задаются парой или оба nil.
+func (s *PreviewServer) SetReadLock(acquire, release func()) {
+	if acquire == nil || release == nil {
+		s.readAcquire, s.readRelease = nil, nil
+		return
+	}
+	s.readAcquire, s.readRelease = acquire, release
+}
+
+// withReadLock выполняет fn под захватом чтения, если он задан (P2-8).
+func (s *PreviewServer) withReadLock(fn func()) {
+	if s.readAcquire != nil {
+		s.readAcquire()
+		defer s.readRelease()
+	}
+	fn()
 }
 
 // Addr возвращает фактический адрес слушателя (после Start).
@@ -131,13 +158,13 @@ func (s *PreviewServer) Handler() http.Handler {
 			return
 		}
 		if !isInjectablePreviewPath(r.URL.Path) || r.Method != http.MethodGet {
-			files.ServeHTTP(w, r)
+			s.withReadLock(func() { files.ServeHTTP(w, r) })
 			return
 		}
 		// HTML-страницы буферизуются для инжекции тега скрипта; объём страниц
 		// превью ограничен рабочими копиями локального захвата.
 		bw := &bufferedWriter{hdr: w.Header(), Body: &bytes.Buffer{}}
-		files.ServeHTTP(bw, r)
+		s.withReadLock(func() { files.ServeHTTP(bw, r) })
 		status := bw.status
 		if status == 0 {
 			status = http.StatusOK

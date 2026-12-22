@@ -346,6 +346,11 @@ func runDesktop(opts *options, web embed.FS) error {
 	if err != nil {
 		return fmt.Errorf("desktop: preview-сервер: %w", err)
 	}
+	if project != "" {
+		// P2-8: отдача превью сериализуется с Undo/Redo (restore переименовывает
+		// working/): читатель iframe не получит ENOENT в окне переименования.
+		previewSrv.SetReadLock(func() { mgr.ReadLock(project) }, func() { mgr.ReadUnlock(project) })
+	}
 	// Read-only корень донора /__sf-donor/ — donor/ выбранного проекта
 	// (пустой каталог легален: маршрут тогда отдаёт 404 на файлы).
 	if project != "" {

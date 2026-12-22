@@ -19,8 +19,9 @@ import (
 type Manager struct {
 	BaseDir string
 
-	mu    sync.Mutex             // мутирует locks (ленивая инициализация карты)
-	locks map[string]*sync.Mutex // пер-проектная сериализация Mutate/Undo/Redo (P1-5)
+	mu    sync.Mutex               // мутирует locks (ленивая инициализация карты)
+	locks map[string]*sync.RWMutex // пер-проектная сериализация Mutate/Undo/Redo (P1-5)
+	// и координация чтений working/ (P2-8)
 }
 
 // NewManager создаёт менеджер хранилища: serverMode=true — ./data/projects
@@ -47,19 +48,21 @@ func (m *Manager) ProjectDir(id string) string {
 	return filepath.Join(m.BaseDir, id)
 }
 
-// projectLock возвращает мьютекс проекта: Mutate/Undo/Redo одного проекта
+// projectLock возвращает RWMutex проекта: Mutate/Undo/Redo одного проекта
 // выполняются строго последовательно (P1-5: lost update ревизии, дубликаты
 // rev в журнале и гонка snapshot check-then-act устранены сериализацией).
+// ReadLock/ReadUnlock дают читателям working/ совместный доступ и ждут
+// завершения мутаций (P2-8: окно rename working/ закрыто для читателей).
 // Карта растёт с числом проектов и по размеру не ограничена сознательно
 // (проекты конечны, один мьютекс на проект — пренебрежимо).
-func (m *Manager) projectLock(id string) *sync.Mutex {
+func (m *Manager) projectLock(id string) *sync.RWMutex {
 	m.mu.Lock()
 	if m.locks == nil {
-		m.locks = make(map[string]*sync.Mutex)
+		m.locks = make(map[string]*sync.RWMutex)
 	}
 	lock, ok := m.locks[id]
 	if !ok {
-		lock = &sync.Mutex{}
+		lock = &sync.RWMutex{}
 		m.locks[id] = lock
 	}
 	m.mu.Unlock()
@@ -417,6 +420,18 @@ func (m *Manager) appendWAL(id string, entry WALEntry) error {
 	}
 	return nil
 }
+
+// ReadLock/ReadUnlock — парная координация чтений working/ с мутациями
+// проекта (P2-8): единственные операции, переименовывающие working/,
+// — restore внутри Undo/Redo (под записью Lock); читатель, удерживающий
+// RLock, никогда не застанет working/ отсутствующим или частично
+// переименованным. Вызывать строго парой (обычно defer ReadUnlock сразу
+// после ReadLock); код читателя не должен вызывать Mutate/Undo/Redo того
+// же проекта (повторный захват того же мьютекса запрещён).
+func (m *Manager) ReadLock(id string) { m.projectLock(id).RLock() }
+
+// ReadUnlock освобождает захват ReadLock (парный вызов).
+func (m *Manager) ReadUnlock(id string) { m.projectLock(id).RUnlock() }
 
 func (m *Manager) snapshotDir(id string, rev int) string {
 	return filepath.Join(m.ProjectDir(id), DirSnapshots, fmt.Sprintf("rev_%d", rev))

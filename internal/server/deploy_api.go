@@ -98,11 +98,16 @@ func (a *DeployAPI) handleBuild(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "некорректное тело запроса")
 		return
 	}
+	// P2-8: сборка и Deploy Gate рекурсивно читают working/; Undo/Redo
+	// (restore) переименовывает каталог целиком — под RLock читатель не
+	// получит ENOENT в окне переименования (BuildProduction не мутит проект).
+	a.mgr.ReadLock(project)
 	res, err := deploy.BuildProduction(a.mgr.ProjectDir(project), deploy.BuildOptions{
 		Domain:     req.Domain,
 		AllowDraft: req.AllowDraft,
 		Gate:       req.Gate,
 	})
+	a.mgr.ReadUnlock(project)
 	if err != nil {
 		var blocked *deploy.GateBlockedError
 		if errors.As(err, &blocked) {
