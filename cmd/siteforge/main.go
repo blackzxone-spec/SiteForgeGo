@@ -25,6 +25,7 @@ import (
 	"siteforge/internal/config"
 	"siteforge/internal/jobs"
 	"siteforge/internal/launcher"
+	"siteforge/internal/scraper"
 	"siteforge/internal/server"
 	"siteforge/internal/storage"
 )
@@ -258,7 +259,21 @@ func runDesktop(opts *options, web embed.FS) error {
 	// P1-3 (v1.0.1): создание проекта и запуск захвата донора
 	// (storage.Manager.Init, scraper.Capture через jobs.Runner). Регистрация
 	// до APIServer.Start: маршруты /api/* наследуют X-SF-Token и Host/Origin.
-	server.NewProjectsAPI(mgr, runner).Register(uiMux)
+	// scraper.Capture инжектируется в server пакетом функцией: server не
+	// импортирует scraper (тесты краулера импортируют server — иначе
+	// import cycle; см. комментарий server.CaptureFunc).
+	captureDonor := func(ctx context.Context, target, outDir string) ([]string, int, error) {
+		res, err := scraper.Capture(ctx, scraper.CaptureOptions{
+			URL:     target,
+			OutDir:  outDir,
+			Browser: scraper.BrowserOptions{Headless: true},
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		return res.Warnings, len(res.WrittenPaths), nil
+	}
+	server.NewProjectsAPI(mgr, runner, captureDonor).Register(uiMux)
 
 	// Шаг 21a: эндпоинты панели правки блока (состояние блока sf-blk-XXX,
 	// предпросмотр и применение AI-патча с проверкой base_rev, прямые

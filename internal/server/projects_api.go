@@ -21,24 +21,32 @@ import (
 	"sync"
 
 	"siteforge/internal/jobs"
-	"siteforge/internal/scraper"
 	"siteforge/internal/storage"
 )
 
 // jobKindCapture — тип фоновой задачи «Захват донора».
 const jobKindCapture = "capture_donor"
 
+// CaptureFunc — функция захвата донора: в проде инжектируется обёртка над
+// scraper.Capture из cmd/siteforge. Пакет server НЕ может импортировать
+// scraper напрямую: тесты краулера импортируют server (crawler_test.go),
+// и прямой импорт даёт «import cycle not allowed in test» в тестовом
+// бинарнике пакета scraper.
+type CaptureFunc func(ctx context.Context, target, outDir string) (warnings []string, writtenCount int, err error)
+
 // ProjectsAPI — эндпоинты управления проектами: создание и запуск захвата.
 type ProjectsAPI struct {
 	mgr     *storage.Manager
 	runner  *jobs.Runner
+	capture CaptureFunc
 	mu      sync.Mutex
 	handles map[string]*jobs.Handle
 }
 
-// NewProjectsAPI создаёт API проектов для хранилища mgr и раннера задач.
-func NewProjectsAPI(mgr *storage.Manager, runner *jobs.Runner) *ProjectsAPI {
-	return &ProjectsAPI{mgr: mgr, runner: runner, handles: map[string]*jobs.Handle{}}
+// NewProjectsAPI создаёт API проектов для хранилища mgr, раннера задач и
+// функции захвата донора.
+func NewProjectsAPI(mgr *storage.Manager, runner *jobs.Runner, capture CaptureFunc) *ProjectsAPI {
+	return &ProjectsAPI{mgr: mgr, runner: runner, capture: capture, handles: map[string]*jobs.Handle{}}
 }
 
 // Register монтирует эндпоинты проектов на маршрутизатор (до APIServer.Start:
@@ -151,7 +159,8 @@ func (a *ProjectsAPI) handleCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleJobCapture запускает фоновую задачу захвата донора через jobs.Runner:
-// scraper.Capture пишет артефакты в <каталог проекта>/donor/. Контекст задачи
+// инжектированная функция захвата (scraper.Capture) пишет артефакты в
+// <каталог проекта>/donor/. Контекст задачи
 // фоновый (не привязан к жизни HTTP-запроса); отмена — POST /api/jobs/{id}/cancel.
 // Параллельный запуск захвата отклоняется (409): браузер и запись donor/
 // рассчитаны на последовательный цикл.
@@ -180,20 +189,16 @@ func (a *ProjectsAPI) handleJobCapture(w http.ResponseWriter, r *http.Request) {
 		Label: "Захват донора",
 		Steps: []jobs.Step{{Name: "capture", Run: func(ctx context.Context, sc *jobs.StepContext) error {
 			sc.Log("захват: %s", target)
-			res, err := scraper.Capture(ctx, scraper.CaptureOptions{
-				URL:     target,
-				OutDir:  outDir,
-				Browser: scraper.BrowserOptions{Headless: true},
-			})
+			warnings, written, err := a.capture(ctx, target, outDir)
 			if err != nil {
 				return err
 			}
 			// Некритичные сбои очистки (закрытие браузера, снятие инъекции) —
 			// в лог задачи: артефакты сохранены, но пользователь обязан узнать.
-			for _, warn := range res.Warnings {
+			for _, warn := range warnings {
 				sc.Log("предупреждение: %s", warn)
 			}
-			sc.Log("захват завершён: артефактов %d", len(res.WrittenPaths))
+			sc.Log("захват завершён: артефактов %d", written)
 			return sc.Checkpoint(1, 1)
 		}}},
 	}

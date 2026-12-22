@@ -7,6 +7,7 @@ package server
 // проверяет контракты API, а не сам захват.
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"siteforge/internal/jobs"
+	"siteforge/internal/scraper"
 	"siteforge/internal/storage"
 )
 
@@ -27,7 +29,22 @@ func newProjectsTestStack(t *testing.T) (*http.ServeMux, *storage.Manager, *jobs
 		t.Fatalf("NewRunner: %v", err)
 	}
 	mux := http.NewServeMux()
-	NewProjectsAPI(m, runner).Register(mux)
+	// Реальный scraper.Capture инжектируется как функция (server не импортирует
+	// scraper — import cycle через тесты краулера). Тест проверяет контракты
+	// API, а не сам захват: без браузера / на хосте .invalid задача завершается
+	// ошибкой — поведение то же, что до инжекции.
+	capture := func(ctx context.Context, target, outDir string) ([]string, int, error) {
+		res, err := scraper.Capture(ctx, scraper.CaptureOptions{
+			URL:     target,
+			OutDir:  outDir,
+			Browser: scraper.BrowserOptions{Headless: true},
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		return res.Warnings, len(res.WrittenPaths), nil
+	}
+	NewProjectsAPI(m, runner, capture).Register(mux)
 	return mux, m, runner
 }
 

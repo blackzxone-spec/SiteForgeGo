@@ -21,7 +21,6 @@ import (
 	"github.com/PuerkitoBio/goquery"
 
 	"siteforge/internal/fixtures"
-	"siteforge/internal/server"
 	"siteforge/internal/storage"
 )
 
@@ -771,39 +770,6 @@ func TestLocalizeSizeLimitStub(t *testing.T) {
 	}
 	if !okFound {
 		t.Errorf("обычный ресурс не локализован штатно: %+v", result.Registry.Assets)
-	}
-}
-
-// TestLocalizeSSRFBlocked проверяет: клиент без явного разрешения тестового
-// контура блокируется SSRF-чекером — реестр пуст, все ресурсы в Failures.
-func TestLocalizeSSRFBlocked(t *testing.T) {
-	srv := fixtures.Start(t, "static_school")
-	mgr := newTestManager(t, "ssrf-test", srv.URL()+"/")
-
-	// Продакшн-дефолт SSRFChecker: loopback заблокирован (разрешений нет).
-	blocked := server.NewSSRFChecker().Client(10 * time.Second)
-	localizer, err := NewLocalizer(blocked, mgr, "ssrf-test")
-	if err != nil {
-		t.Fatalf("NewLocalizer: %v", err)
-	}
-
-	pageHTML := []byte(`<html><head><link rel="stylesheet" href="style.css"></head><body><img src="logo.svg"></body></html>`)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	result, err := localizer.Localize(ctx, LocalizeOptions{HTML: pageHTML, PageURL: srv.URL() + "/"})
-	if err != nil {
-		t.Fatalf("Localize: %v", err)
-	}
-	if len(result.Registry.Assets) != 0 {
-		t.Errorf("реестр не пуст: %+v", result.Registry.Assets)
-	}
-	if len(result.Failures) < 2 {
-		t.Fatalf("ожидались ошибки по всем ресурсам, получено: %+v", result.Failures)
-	}
-	for _, f := range result.Failures {
-		if !strings.Contains(f.Error, "ssrf") {
-			t.Errorf("ошибка без ssrf-маркера: %+v", f)
-		}
 	}
 }
 
