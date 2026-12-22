@@ -25,7 +25,7 @@
   let apiFetch = null;
   let currentProject = "";
   let reloadPreview = () => {};
-  let currentRev = 0; // последняя известная ревизия проекта (base_rev мутаций)
+  let revStore = null; // F1: единый источник ревизии из app.js (init config.rev)
   let busy = false;
 
   const el = {};
@@ -60,40 +60,10 @@
     el.gate.className = ready ? "insp-status insp-status-ok" : "insp-status insp-status-warn";
   }
 
-  // --- HTTP-обёртка ----------------------------------------------------------------
+  // --- HTTP-обёртка (общее ядро web/js/core.js) ---------------------------------------
 
-  async function apiCall(path, init = {}) {
-    const opts = { ...init };
-    if (opts.body !== undefined && !(opts.body instanceof FormData)) {
-      const headers = new Headers(opts.headers);
-      headers.set("Content-Type", "application/json");
-      opts.headers = headers;
-    }
-    let resp;
-    try {
-      resp = await apiFetch(path, opts);
-    } catch (err) {
-      return {
-        ok: false,
-        status: 0,
-        data: null,
-        networkError: err instanceof Error ? err.message : String(err),
-      };
-    }
-    let data = null;
-    try {
-      data = await resp.json();
-    } catch {
-      data = null;
-    }
-    return { ok: resp.ok, status: resp.status, data, networkError: "" };
-  }
-
-  function errorText(result, fallback) {
-    if (result.networkError) return `Сетевая ошибка: ${result.networkError}`;
-    const msg = result.data && typeof result.data.error === "string" ? result.data.error : "";
-    if (msg) return msg;
-    return `${fallback} (HTTP ${result.status})`;
+  function apiCall(path, init = {}) {
+    return SFCore.apiCall(apiFetch, path, init);
   }
 
   function projectUrl(suffix) {
@@ -102,11 +72,10 @@
 
   // 409 Conflict: обновить rev из current_rev, перечитать сводку, предупредить.
   async function handleConflict(result, fallback) {
-    const current =
-      result.data && typeof result.data.current_rev === "number" ? result.data.current_rev : 0;
-    if (current > 0) currentRev = current;
+    const current = SFCore.conflictRev(result);
+    revStore.resolveConflict(result.data);
     setStatus(
-      `${errorText(result, fallback)} Ревизия обновлена (rev ${current || "?"}), данные перечитаны.`,
+      `${SFCore.errorText(result, fallback)} Ревизия обновлена (rev ${current || "?"}), данные перечитаны.`,
       "warn",
     );
     await load();
@@ -115,7 +84,8 @@
   // После успешной мутации: перечитать /audit (пересчёт Gate) и обновить превью.
   async function afterMutation(okText) {
     await load();
-    if (currentRev > 0) reloadPreview(currentRev);
+    const rev = revStore.get();
+    if (rev > 0) reloadPreview(rev);
     setStatus(okText, "ok");
   }
 
@@ -275,7 +245,7 @@
     const text = window.prompt(`Заменить факт ${fact.id} на наш текст:`);
     if (text === null || text.trim() === "") return;
     const result = await postFact(`/facts/${encodeURIComponent(fact.id)}/replace`, {
-      base_rev: currentRev,
+      base_rev: revStore.get(),
       text: text.trim(),
     });
     if (!result) return;
@@ -284,7 +254,7 @@
       return;
     }
     if (!result.ok) {
-      setStatus(errorText(result, "Замена факта не выполнена"), "err");
+      setStatus(SFCore.errorText(result, "Замена факта не выполнена"), "err");
       return;
     }
     await afterMutation(`Факт ${fact.id} заменён.`);
@@ -293,7 +263,7 @@
   async function deleteFact(id) {
     if (id === "") return;
     const result = await postFact(`/facts/${encodeURIComponent(id)}/delete`, {
-      base_rev: currentRev,
+      base_rev: revStore.get(),
     });
     if (!result) return;
     if (result.status === 409) {
@@ -301,7 +271,7 @@
       return;
     }
     if (!result.ok) {
-      setStatus(errorText(result, "Удаление блока не выполнено"), "err");
+      setStatus(SFCore.errorText(result, "Удаление блока не выполнено"), "err");
       return;
     }
     await afterMutation(`Блок ${id} удалён.`);
@@ -314,7 +284,7 @@
       return;
     }
     const result = await postFact(`/facts/${encodeURIComponent(link.id)}/replace`, {
-      base_rev: currentRev,
+      base_rev: revStore.get(),
       text: url.trim(),
     });
     if (!result) return;
@@ -323,7 +293,7 @@
       return;
     }
     if (!result.ok) {
-      setStatus(errorText(result, "Замена ссылки не выполнена"), "err");
+      setStatus(SFCore.errorText(result, "Замена ссылки не выполнена"), "err");
       return;
     }
     await afterMutation(`Ссылка ${link.id} заменена.`);
@@ -339,7 +309,7 @@
     const form = new FormData();
     form.append("file", file);
     form.append("path", asset.path || "");
-    form.append("base_rev", String(currentRev));
+    form.append("base_rev", String(revStore.get()));
     setBusy(true);
     const result = await apiCall(projectUrl("/assets/replace"), { method: "POST", body: form });
     setBusy(false);
@@ -349,17 +319,17 @@
     }
     if (result.status === 400) {
       setStatus(
-        errorText(result, "Файл не принят: требуется изображение PNG/JPEG/WEBP/GIF."),
+        SFCore.errorText(result, "Файл не принят: требуется изображение PNG/JPEG/WEBP/GIF."),
         "err",
       );
       return;
     }
     if (result.status === 413) {
-      setStatus(errorText(result, "Файл слишком большой — изображение не принято."), "err");
+      setStatus(SFCore.errorText(result, "Файл слишком большой — изображение не принято."), "err");
       return;
     }
     if (!result.ok) {
-      setStatus(errorText(result, "Замена изображения не выполнена"), "err");
+      setStatus(SFCore.errorText(result, "Замена изображения не выполнена"), "err");
       return;
     }
     await afterMutation(`Изображение ${asset.path} заменено.`);
@@ -378,7 +348,7 @@
     const result = await apiCall(projectUrl("/audit"));
     setBusy(false);
     if (!result.ok) {
-      setStatus(errorText(result, "Не удалось загрузить сводку аудита"), "err");
+      setStatus(SFCore.errorText(result, "Не удалось загрузить сводку аудита"), "err");
       return;
     }
     const data = result.data;
@@ -386,12 +356,12 @@
       setStatus("Некорректный ответ сервера о сводке аудита", "err");
       return;
     }
-    currentRev = typeof data.rev === "number" ? data.rev : currentRev;
+    revStore.adopt(result.data);
     renderGate(data.gate);
     renderFacts(data.facts);
     renderAssets(data.assets);
     renderLinks(data.links);
-    setStatus(`Сводка аудита загружена (ревизия ${currentRev}).`, "");
+    setStatus(`Сводка аудита загружена (ревизия ${revStore.get()}).`, "");
   }
 
   // --- Публичный API (вызывается из web/app.js) -------------------------------------------
@@ -401,6 +371,8 @@
     apiFetch = config.apiFetch;
     currentProject = typeof config.project === "string" ? config.project : "";
     if (typeof config.reloadPreview === "function") reloadPreview = config.reloadPreview;
+    revStore =
+      config.rev && typeof config.rev.get === "function" ? config.rev : SFCore.createRevStore();
     if (!buildUI()) return;
     if (currentProject === "") {
       renderGate(null);
@@ -414,7 +386,7 @@
     init,
     load,
     rev() {
-      return currentRev;
+      return revStore.get();
     },
   };
 })();

@@ -16,15 +16,23 @@ let sessionToken = "";
 let sessionOk = false;
 let sseStopped = false;
 
+// F1/IX-05: единый источник истины ревизии проекта — панели получают store
+// через init({rev}); независимых currentRev/projectRev в панелях больше нет.
+const projectRevStore = SFCore.createRevStore();
+
 // --- Токен сессии и health-проверка -----------------------------------------
+
+async function fetchSessionToken() {
+  const resp = await fetch("/session", { cache: "no-store" });
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const data = await resp.json();
+  sessionToken = data.token || "";
+  if (!sessionToken) throw new Error("пустой токен");
+}
 
 async function initSession() {
   try {
-    const resp = await fetch("/session", { cache: "no-store" });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
-    sessionToken = data.token || "";
-    if (!sessionToken) throw new Error("пустой токен");
+    await fetchSessionToken();
   } catch {
     // Серверный режим (Basic Auth) не выдаёт /session: каркас работает без
     // API-слоя задач, бейдж честно сообщает о недоступности.
@@ -48,11 +56,27 @@ function setApiStatus(text, cls) {
   apiStatusEl.className = cls ? `badge ${cls}` : "badge";
 }
 
+// F1/IX-05: таймаут отмены по умолчанию — зависший запрос (SSH-деплой,
+// visual-diff, ИИ-правка) более 5 минут отменяется AbortController'ом,
+// кнопка панели разблокируется. Переопределяется options.timeoutMs.
+const API_TIMEOUT_MS = 300000;
+
 // apiFetch — единственный способ обращения к API: X-SF-Token обязателен.
+// SSE-поток /api/events — живое соединение, таймаут на него не ставится.
 function apiFetch(path, options = {}) {
-  const headers = new Headers(options.headers);
+  const { timeoutMs, ...rest } = options;
+  const headers = new Headers(rest.headers);
   if (sessionToken) headers.set("X-SF-Token", sessionToken);
-  return fetch(path, { ...options, headers, cache: "no-store" });
+  const init = { ...rest, headers, cache: "no-store" };
+  if (!path.startsWith("/api/events")) {
+    const controller = new AbortController();
+    init.signal = controller.signal;
+    setTimeout(
+      () => controller.abort(),
+      typeof timeoutMs === "number" ? timeoutMs : API_TIMEOUT_MS,
+    );
+  }
+  return fetch(path, init);
 }
 
 // --- Шаг 20b: мост превью (postMessage nonce/origin) -------------------------
@@ -112,6 +136,7 @@ async function initPreviewBridge() {
       apiFetch,
       project: projectFromCfg,
       reloadPreview: reloadPreviewIframe,
+      rev: projectRevStore,
     });
   }
   // Шаг 22b: мастер школы и панель аудита получают тот же контракт init, что
@@ -122,6 +147,7 @@ async function initPreviewBridge() {
       apiFetch,
       project: projectFromCfg,
       reloadPreview: reloadPreviewIframe,
+      rev: projectRevStore,
     });
   }
   if (window.SFAuditPanel) {
@@ -129,6 +155,7 @@ async function initPreviewBridge() {
       apiFetch,
       project: projectFromCfg,
       reloadPreview: reloadPreviewIframe,
+      rev: projectRevStore,
     });
   }
   // Шаг 23b: Split-View «ДО / ПОСЛЕ» получает тот же контракт плюс
@@ -152,6 +179,7 @@ async function initPreviewBridge() {
       apiFetch,
       project: projectFromCfg,
       reloadPreview: reloadPreviewIframe,
+      rev: projectRevStore,
     });
   }
   // Шаг 28c: панель деплоя (сборка с Deploy Gate, SSH-деплой, откат) получает
@@ -203,12 +231,22 @@ async function beat() {
 // --- Живой лог: SSE-поток задач ----------------------------------------------
 
 // connectSSE — цикл подключения с переподключением: разрыв потока (в том
-// числе перезапуск сервера) не роняет UI, через 2 секунды попытка повторяется.
+// числе перезапуск сервера) не роняет UI. F1/IX-08: пауза растёт экспоненциально
+// (2с → ×2 → потолок 30с) и сбрасывается после успешно принятого кадра; при
+// 401/403 (протухший токен после перезапуска сервера) сессия перепроверяется
+// через /session — старый токен не зацикливает переподключения.
 async function connectSSE() {
+  let backoff = 2000;
   while (!sseStopped && sessionOk) {
     let reader = null;
+    let gotFrame = false;
     try {
       const resp = await apiFetch("/api/events");
+      if (resp.status === 401 || resp.status === 403) {
+        await initSession(); // ре-верификация токена; при неудаче цикл выйдет
+        if (sessionOk) backoff = 2000;
+        continue;
+      }
       if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`);
       reader = resp.body.getReader();
       const decoder = new TextDecoder();
@@ -221,6 +259,7 @@ async function connectSSE() {
           const raw = buf.slice(0, sep);
           buf = buf.slice(sep + 2);
           handleSSEFrame(raw);
+          gotFrame = true;
         }
       }
     } catch {
@@ -228,7 +267,10 @@ async function connectSSE() {
     } finally {
       if (reader) reader.cancel().catch(() => {});
     }
-    if (!sseStopped && sessionOk) await sleep(2000);
+    if (!sseStopped && sessionOk) {
+      await sleep(backoff);
+      backoff = gotFrame ? 2000 : Math.min(backoff * 2, 30000);
+    }
   }
 }
 

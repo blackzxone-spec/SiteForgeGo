@@ -19,6 +19,7 @@
   let apiFetch = null; // из app.js: единственный способ доступа к API
   let currentProject = ""; // "" — проект не подключён
   let reloadPreview = () => {}; // app.js: перезагрузка iframe с ?sf_rev=<rev>
+  let revStore = null; // F1: единый источник ревизии из app.js (init config.rev)
   let activeJobId = ""; // id запущенной задачи обезличивания ("")
   let busy = false;
 
@@ -36,40 +37,10 @@
     el.status.className = cls ? `insp-status insp-status-${cls}` : "insp-status";
   }
 
-  // --- HTTP-обёртка (зеркало inspector.js: JSON-заголовок, FormData — нет) ---
+  // --- HTTP-обёртка (общее ядро web/js/core.js: JSON-заголовок, FormData — нет) ---
 
-  async function apiCall(path, init = {}) {
-    const opts = { ...init };
-    if (opts.body !== undefined && !(opts.body instanceof FormData)) {
-      const headers = new Headers(opts.headers);
-      headers.set("Content-Type", "application/json");
-      opts.headers = headers;
-    }
-    let resp;
-    try {
-      resp = await apiFetch(path, opts);
-    } catch (err) {
-      return {
-        ok: false,
-        status: 0,
-        data: null,
-        networkError: err instanceof Error ? err.message : String(err),
-      };
-    }
-    let data = null;
-    try {
-      data = await resp.json();
-    } catch {
-      data = null;
-    }
-    return { ok: resp.ok, status: resp.status, data, networkError: "" };
-  }
-
-  function errorText(result, fallback) {
-    if (result.networkError) return `Сетевая ошибка: ${result.networkError}`;
-    const msg = result.data && typeof result.data.error === "string" ? result.data.error : "";
-    if (msg) return msg;
-    return `${fallback} (HTTP ${result.status})`;
+  function apiCall(path, init = {}) {
+    return SFCore.apiCall(apiFetch, path, init);
   }
 
   function projectUrl(suffix) {
@@ -230,7 +201,7 @@
     const result = await apiCall(projectUrl("/profile"));
     setBusy(false);
     if (!result.ok) {
-      setStatus(errorText(result, "Не удалось загрузить профиль"), "err");
+      setStatus(SFCore.errorText(result, "Не удалось загрузить профиль"), "err");
       return;
     }
     const profile = result.data?.profile;
@@ -247,10 +218,10 @@
     });
     setBusy(false);
     if (!result.ok) {
-      setStatus(errorText(result, "Не удалось сохранить профиль"), "err");
+      setStatus(SFCore.errorText(result, "Не удалось сохранить профиль"), "err");
       return;
     }
-    const rev = result.data && typeof result.data.rev === "number" ? result.data.rev : 0;
+    const rev = revStore.adopt(result.data);
     setStatus(`Профиль сохранён (ревизия ${rev}).`, "ok");
   }
 
@@ -266,10 +237,11 @@
     const result = await apiCall(projectUrl("/profile/md"), { method: "POST", body: form });
     setBusy(false);
     if (!result.ok) {
-      setStatus(errorText(result, "Не удалось разобрать .md-профиль"), "err");
+      setStatus(SFCore.errorText(result, "Не удалось разобрать .md-профиль"), "err");
       return;
     }
     if (result.data?.profile) fillForm(result.data.profile);
+    revStore.adopt(result.data);
     setStatus(".md-профиль загружен, поля формы заполнены.", "ok");
   }
 
@@ -281,16 +253,16 @@
     const result = await apiCall(projectUrl("/jobs/anonymize"), { method: "POST" });
     setBusy(false);
     if (result.status === 409) {
-      setStatus(errorText(result, "Обезличивание уже выполняется"), "warn");
+      setStatus(SFCore.errorText(result, "Обезличивание уже выполняется"), "warn");
       return;
     }
     if (result.status === 503) {
       // LLM-слоты не настроены: обезличивание без LLM недоступно, UI не падает.
-      setStatus(errorText(result, "Обезличивание недоступно (нет LLM)"), "err");
+      setStatus(SFCore.errorText(result, "Обезличивание недоступно (нет LLM)"), "err");
       return;
     }
     if (!result.ok) {
-      setStatus(errorText(result, "Не удалось запустить обезличивание"), "err");
+      setStatus(SFCore.errorText(result, "Не удалось запустить обезличивание"), "err");
       return;
     }
     activeJobId = result.data && typeof result.data.job_id === "string" ? result.data.job_id : "";
@@ -313,7 +285,7 @@
       // 409 — задача уже завершена: статус снимается, отмена не нужна.
       if (result.status === 409) activeJobId = "";
       setStatus(
-        errorText(result, "Не удалось отменить задачу"),
+        SFCore.errorText(result, "Не удалось отменить задачу"),
         result.status === 409 ? "warn" : "err",
       );
       return;
@@ -333,10 +305,10 @@
       if (window.SFAuditPanel && typeof window.SFAuditPanel.load === "function") {
         await window.SFAuditPanel.load();
       }
-      const rev =
-        window.SFAuditPanel && typeof window.SFAuditPanel.rev === "function"
-          ? window.SFAuditPanel.rev()
-          : 0;
+      // F1: ревизия берётся из общего RevStore (его обновил audit_panel.load),
+      // мост панель-панель обходят не надо; фоллбэк — на случай инициализации
+      // без config.rev.
+      const rev = revStore.get();
       if (rev > 0) reloadPreview(rev);
       return;
     }
@@ -360,6 +332,8 @@
     apiFetch = config.apiFetch;
     currentProject = typeof config.project === "string" ? config.project : "";
     if (typeof config.reloadPreview === "function") reloadPreview = config.reloadPreview;
+    revStore =
+      config.rev && typeof config.rev.get === "function" ? config.rev : SFCore.createRevStore();
     if (!buildUI()) return;
     if (currentProject === "") {
       setStatus("Проект не подключён — мастер школы недоступен.", "");

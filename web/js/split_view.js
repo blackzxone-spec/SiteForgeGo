@@ -181,40 +181,10 @@
   }
   window.addEventListener("message", onWindowMessage);
 
-  // --- HTTP-обёртка (зеркало audit_panel.js: X-SF-Token через apiFetch) ----------
+  // --- HTTP-обёртка (общее ядро web/js/core.js: X-SF-Token через apiFetch) ----------
 
-  async function apiCall(path, init = {}) {
-    const opts = { ...init };
-    if (opts.body !== undefined) {
-      const headers = new Headers(opts.headers);
-      headers.set("Content-Type", "application/json");
-      opts.headers = headers;
-    }
-    let resp;
-    try {
-      resp = await apiFetch(path, opts);
-    } catch (err) {
-      return {
-        ok: false,
-        status: 0,
-        data: null,
-        networkError: err instanceof Error ? err.message : String(err),
-      };
-    }
-    let data = null;
-    try {
-      data = await resp.json();
-    } catch {
-      data = null;
-    }
-    return { ok: resp.ok, status: resp.status, data, networkError: "" };
-  }
-
-  function errorText(result, fallback) {
-    if (result.networkError) return `Сетевая ошибка: ${result.networkError}`;
-    const msg = result.data && typeof result.data.error === "string" ? result.data.error : "";
-    if (msg) return msg;
-    return `${fallback} (HTTP ${result.status})`;
+  function apiCall(path, init = {}) {
+    return SFCore.apiCall(apiFetch, path, init);
   }
 
   function projectUrl(suffix) {
@@ -226,7 +196,7 @@
   async function load() {
     const result = await apiCall(projectUrl("/splitview"));
     if (!result.ok) {
-      setStatus(errorText(result, "Не удалось загрузить конфигурацию Split-View"), "err");
+      setStatus(SFCore.errorText(result, "Не удалось загрузить конфигурацию Split-View"), "err");
       return;
     }
     const data = result.data;
@@ -262,7 +232,7 @@
         make(
           "p",
           "insp-status insp-status-err",
-          errorText(result, "Визуальная проверка не выполнена"),
+          SFCore.errorText(result, "Визуальная проверка не выполнена"),
         ),
       );
       return;

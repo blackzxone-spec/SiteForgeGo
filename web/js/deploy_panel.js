@@ -42,38 +42,14 @@
     return `/api/projects/${encodeURIComponent(currentProject)}${suffix}`;
   }
 
-  // --- HTTP-обёртка ----------------------------------------------------------------
+  // --- HTTP-обёртка (общее ядро web/js/core.js) --------------------------------
 
-  async function apiCall(path, body) {
-    let resp;
-    try {
-      resp = await apiFetch(path, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-    } catch (err) {
-      return {
-        ok: false,
-        status: 0,
-        data: null,
-        networkError: err instanceof Error ? err.message : String(err),
-      };
-    }
-    let data = null;
-    try {
-      data = await resp.json();
-    } catch {
-      data = null;
-    }
-    return { ok: resp.ok, status: resp.status, data, networkError: "" };
-  }
-
-  function errorText(result, fallback) {
-    if (result.networkError) return `Сетевая ошибка: ${result.networkError}`;
-    const msg = result.data && typeof result.data.error === "string" ? result.data.error : "";
-    if (msg) return msg;
-    return `${fallback} (HTTP ${result.status})`;
+  function apiCall(path, body) {
+    return SFCore.apiCall(apiFetch, path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
   }
 
   // Сообщения по кодам ответа: 404/502 — отдельные ветки, 400 — текст сервера.
@@ -83,10 +59,10 @@
       return;
     }
     if (result.status === 502) {
-      setStatus(`Ошибка SSH/DNS: ${errorText(result, "деплой не выполнен")}`, "err");
+      setStatus(`Ошибка SSH/DNS: ${SFCore.errorText(result, "деплой не выполнен")}`, "err");
       return;
     }
-    setStatus(errorText(result, fallback), "err");
+    setStatus(SFCore.errorText(result, fallback), "err");
   }
 
   function setBusy(next) {

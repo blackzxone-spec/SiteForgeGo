@@ -25,7 +25,7 @@
   let reloadPreview = () => {}; // app.js: перезагрузка iframe с ?sf_rev=<rev>
   let current = null; // blockResponse выбранного блока (GET .../blocks/{block})
   let pendingPatch = null; // последний preview: {block, base_rev, ops, before, after}
-  let projectRev = 0; // последняя известная ревизия проекта (0 — неизвестна)
+  let revStore = null; // F1: единый источник ревизии проекта из app.js (init config.rev)
   let redoAvailable = false; // снимок redo-ветки ( authoritative от GET блока)
   let busy = false; // идёт запрос — контролы заблокированы
 
@@ -233,12 +233,13 @@
   // --- Отображение состояния ----------------------------------------------------
 
   function updateRevDisplay() {
-    el.rev.textContent = projectRev > 0 ? String(projectRev) : "—";
+    const rev = revStore.get();
+    el.rev.textContent = rev > 0 ? String(rev) : "—";
   }
 
   function updateButtons() {
     const projectOn = currentProject !== "";
-    if (el.undoBtn) el.undoBtn.disabled = busy || !projectOn || projectRev <= 1;
+    if (el.undoBtn) el.undoBtn.disabled = busy || !projectOn || revStore.get() <= 1;
     if (el.redoBtn) el.redoBtn.disabled = busy || !projectOn || !redoAvailable;
     const blockOn = projectOn && current !== null;
     for (const control of el.controls) control.disabled = busy || !blockOn;
@@ -262,7 +263,7 @@
       el.project.textContent = "Проект не подключён";
       current = null;
       pendingPatch = null;
-      projectRev = 0;
+      revStore.set(0);
       redoAvailable = false;
       closeDiff();
       renderBlockInfo();
@@ -314,41 +315,14 @@
     el.warnings.hidden = false;
   }
 
-  // --- HTTP-обёртка ---------------------------------------------------------------
+  // --- HTTP-обёртка (общее ядро web/js/core.js) ---------------------------------------
 
   // apiCall — запрос через apiFetch (X-SF-Token). JSON-тело получает явный
   // Content-Type: application/json; для FormData заголовки НЕ трогаются —
-  // браузер сам выставит multipart/form-data с boundary (apiFetch добавляет
-  // только X-SF-Token и Content-Type не перезаписывает). Возвращает
+  // браузер сам выставит multipart/form-data с boundary. Возвращает
   // {ok, status, data, networkError}.
-  async function apiCall(path, init = {}) {
-    const opts = { ...init };
-    if (opts.body !== undefined && !(opts.body instanceof FormData)) {
-      const headers = new Headers(opts.headers);
-      headers.set("Content-Type", "application/json");
-      opts.headers = headers;
-    }
-    let resp;
-    try {
-      resp = await apiFetch(path, opts);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      return { ok: false, status: 0, data: null, networkError: message };
-    }
-    let data = null;
-    try {
-      data = await resp.json();
-    } catch {
-      data = null; // пустое/не-JSON тело: статус всё равно информативен
-    }
-    return { ok: resp.ok, status: resp.status, data, networkError: "" };
-  }
-
-  function errorText(result, fallback) {
-    if (result.networkError) return `Сетевая ошибка: ${result.networkError}`;
-    const msg = result.data && typeof result.data.error === "string" ? result.data.error : "";
-    if (msg) return msg;
-    return `${fallback} (HTTP ${result.status})`;
+  function apiCall(path, init = {}) {
+    return SFCore.apiCall(apiFetch, path, init);
   }
 
   function projectUrl(suffix) {
@@ -365,7 +339,7 @@
       if (result.status === 404) {
         // Блок исчез (удалён/перемещён): сброс карточки без повторных запросов.
         current = null;
-        projectRev = 0;
+        revStore.set(0);
         redoAvailable = false;
         closeDiff();
         renderBlockInfo();
@@ -375,7 +349,7 @@
         setStatus(`Блок ${blockId} не найден — возможно, удалён или перемещён.`, "warn");
         return;
       }
-      setStatus(errorText(result, "Не удалось загрузить блок"), "err");
+      setStatus(SFCore.errorText(result, "Не удалось загрузить блок"), "err");
       return;
     }
     const data = result.data;
@@ -386,7 +360,7 @@
     current = data;
     pendingPatch = null;
     closeDiff();
-    projectRev = typeof data.rev === "number" ? data.rev : 0;
+    revStore.set(typeof data.rev === "number" ? data.rev : 0);
     redoAvailable = data.redo_available === true;
     renderBlockInfo();
     renderWarnings(data.warnings);
@@ -425,13 +399,13 @@
         502: "LLM-эндпоинт недоступен (502)",
         503: "AI-редактор недоступен: слот worker не настроен (503)",
       }[result.status];
-      const detail = errorText(result, "");
+      const detail = SFCore.errorText(result, "");
       setStatus(
         mapped
           ? detail
             ? `${mapped}: ${detail}`
             : mapped
-          : errorText(result, "Предпросмотр не выполнен"),
+          : SFCore.errorText(result, "Предпросмотр не выполнен"),
         "err",
       );
       return;
@@ -494,12 +468,8 @@
     setBusy(false);
     if (result.ok) {
       const rev = result.data && typeof result.data.rev === "number" ? result.data.rev : 0;
-      projectRev = rev;
+      revStore.set(rev);
       redoAvailable = false;
-      if (current) {
-        current.rev = rev;
-        current.undo_available = rev > 1;
-      }
       closeDiff();
       updateRevDisplay();
       updateButtons();
@@ -512,22 +482,20 @@
       handleConflict(result, "Патч устарел — сформируйте правку заново.");
       return;
     }
-    setStatus(errorText(result, "Не удалось применить патч"), "err");
+    setStatus(SFCore.errorText(result, "Не удалось применить патч"), "err");
   }
 
   // handleConflict — 409 Conflict: обновить ревизию из current_rev и показать
   // понятное предупреждение; Diff закрывается (патч больше не актуален).
   function handleConflict(result, note) {
-    const cur =
-      result.data && typeof result.data.current_rev === "number" ? result.data.current_rev : 0;
+    const cur = SFCore.conflictRev(result);
     if (cur > 0) {
-      projectRev = cur;
-      if (current) current.rev = cur;
+      revStore.set(cur);
       updateRevDisplay();
     }
     closeDiff();
     updateButtons();
-    const detail = errorText(result, "base_rev устарел");
+    const detail = SFCore.errorText(result, "base_rev устарел");
     setStatus(
       `Конфликт ревизий (409): ${detail}. ${note} Актуальная ревизия: ${cur > 0 ? cur : "неизвестна"}.`,
       "warn",
@@ -561,7 +529,7 @@
     }
     const note =
       prop === "color" ? `Цвет текста изменён: ${value}.` : `Цвет фона изменён: ${value}.`;
-    void postBlockAction("color", { base_rev: current.rev, prop, value }, note);
+    void postBlockAction("color", { base_rev: revStore.get(), prop, value }, note);
   }
 
   function moveBlock(offset) {
@@ -570,7 +538,7 @@
       return;
     }
     const note = offset < 0 ? "Секция перемещена вверх." : "Секция перемещена вниз.";
-    void postBlockAction("move", { base_rev: current.rev, offset }, note);
+    void postBlockAction("move", { base_rev: revStore.get(), offset }, note);
   }
 
   function deleteBlock() {
@@ -578,7 +546,7 @@
       setStatus("Сначала выберите блок в превью.", "warn");
       return;
     }
-    void postBlockAction("delete", { base_rev: current.rev }, "Блок удалён.");
+    void postBlockAction("delete", { base_rev: revStore.get() }, "Блок удалён.");
   }
 
   async function uploadImage(file) {
@@ -587,7 +555,7 @@
     setStatus("Загрузка изображения…", "");
     const form = new FormData();
     form.append("file", file);
-    form.append("base_rev", String(current.rev));
+    form.append("base_rev", String(revStore.get()));
     // Content-Type НЕ выставляется: браузер сам поставит multipart/form-data
     // с boundary (apiFetch заголовок не перезаписывает).
     const result = await apiCall(
@@ -607,7 +575,7 @@
       setStatus("Изображение превышает лимит 8 MiB — загрузите файл меньшего размера.", "err");
       return;
     }
-    setStatus(errorText(result, "Не удалось загрузить изображение"), "err");
+    setStatus(SFCore.errorText(result, "Не удалось загрузить изображение"), "err");
   }
 
   // handleMutationResult — единая обработка ответа любой мутации
@@ -617,12 +585,8 @@
   async function handleMutationResult(result, action, successNote) {
     if (result.ok) {
       const rev = result.data && typeof result.data.rev === "number" ? result.data.rev : 0;
-      projectRev = rev;
+      revStore.set(rev);
       redoAvailable = false;
-      if (current) {
-        current.rev = rev;
-        current.undo_available = rev > 1;
-      }
       updateRevDisplay();
       reloadPreview(rev);
       if (action === "delete") {
@@ -651,19 +615,19 @@
       setStatus("Изображение превышает лимит 8 MiB — загрузите файл меньшего размера.", "err");
       return;
     }
-    setStatus(errorText(result, "Действие не выполнено"), "err");
+    setStatus(SFCore.errorText(result, "Действие не выполнено"), "err");
   }
 
   // --- Undo / Redo (тулбар: #undo-btn / #redo-btn) ----------------------------------
 
   async function doUndo() {
-    if (busy || currentProject === "" || projectRev <= 1) return;
+    if (busy || currentProject === "" || revStore.get() <= 1) return;
     setBusy(true);
     const result = await apiCall(projectUrl("/undo"), { method: "POST" });
     setBusy(false);
     if (result.ok) {
       const rev = result.data && typeof result.data.rev === "number" ? result.data.rev : 0;
-      projectRev = rev;
+      revStore.set(rev);
       redoAvailable = true; // Undo сохраняет снимок rev_<rev+1> — основа Redo
       updateRevDisplay();
       updateButtons();
@@ -676,7 +640,7 @@
       handleConflict(result, "Откат невозможен — обновите состояние и повторите.");
       return;
     }
-    setStatus(errorText(result, "Откат не выполнен"), "err");
+    setStatus(SFCore.errorText(result, "Откат не выполнен"), "err");
   }
 
   async function doRedo() {
@@ -686,7 +650,7 @@
     setBusy(false);
     if (result.ok) {
       const rev = result.data && typeof result.data.rev === "number" ? result.data.rev : 0;
-      projectRev = rev;
+      revStore.set(rev);
       redoAvailable = false;
       updateRevDisplay();
       updateButtons();
@@ -699,7 +663,7 @@
       handleConflict(result, "Повторить нечего — выберите действие заново.");
       return;
     }
-    setStatus(errorText(result, "Повтор не выполнен"), "err");
+    setStatus(SFCore.errorText(result, "Повтор не выполнен"), "err");
   }
 
   // --- Публичный API (вызывается из web/app.js) --------------------------------------
@@ -711,6 +675,8 @@
     apiFetch = config.apiFetch;
     currentProject = typeof config.project === "string" ? config.project : "";
     if (typeof config.reloadPreview === "function") reloadPreview = config.reloadPreview;
+    revStore =
+      config.rev && typeof config.rev.get === "function" ? config.rev : SFCore.createRevStore();
     renderProjectState();
   }
 
@@ -724,7 +690,7 @@
       closeDiff();
       renderBlockInfo();
       renderWarnings([]);
-      projectRev = 0;
+      revStore.set(0);
       redoAvailable = false;
       updateRevDisplay();
       updateButtons();

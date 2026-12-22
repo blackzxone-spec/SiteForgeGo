@@ -20,7 +20,7 @@
   let apiFetch = null;
   let currentProject = "";
   let reloadPreview = null;
-  let currentRev = 0;
+  let revStore = null; // F1: единый источник ревизии из app.js (init config.rev)
   let pages = []; // последняя серверная выдача pages[] (для save и 409-перечитки)
 
   const el = {};
@@ -127,40 +127,10 @@
     return true;
   }
 
-  // --- HTTP-обёртка (зеркало split_view.js: X-SF-Token через apiFetch) -----------
+  // --- HTTP-обёртка (общее ядро web/js/core.js: X-SF-Token через apiFetch) -----------
 
-  async function apiCall(path, init = {}) {
-    const opts = { ...init };
-    if (opts.body !== undefined) {
-      const headers = new Headers(opts.headers);
-      headers.set("Content-Type", "application/json");
-      opts.headers = headers;
-    }
-    let resp;
-    try {
-      resp = await apiFetch(path, opts);
-    } catch (err) {
-      return {
-        ok: false,
-        status: 0,
-        data: null,
-        networkError: err instanceof Error ? err.message : String(err),
-      };
-    }
-    let data = null;
-    try {
-      data = await resp.json();
-    } catch {
-      data = null;
-    }
-    return { ok: resp.ok, status: resp.status, data, networkError: "" };
-  }
-
-  function errorText(result, fallback) {
-    if (result.networkError) return `Сетевая ошибка: ${result.networkError}`;
-    const msg = result.data && typeof result.data.error === "string" ? result.data.error : "";
-    if (msg) return msg;
-    return `${fallback} (HTTP ${result.status})`;
+  function apiCall(path, init = {}) {
+    return SFCore.apiCall(apiFetch, path, init);
   }
 
   function projectUrl(suffix) {
@@ -174,12 +144,12 @@
     setStatus(el.status, "SEO: загрузка…");
     const result = await apiCall(projectUrl("/seo"));
     if (!result.ok) {
-      setStatus(el.status, errorText(result, "Не удалось загрузить SEO-состояние"), "err");
+      setStatus(el.status, SFCore.errorText(result, "Не удалось загрузить SEO-состояние"), "err");
       return;
     }
     const data = result.data;
-    currentRev = typeof data?.rev === "number" ? data.rev : currentRev;
-    el.rev.textContent = `rev: ${currentRev}`;
+    revStore.adopt(data);
+    el.rev.textContent = `rev: ${revStore.get()}`;
     renderPages(Array.isArray(data?.pages) ? data.pages : []);
     renderLeaks(data?.donor_leaks);
     setStatus(el.status, "SEO: загружено", "ok");
@@ -242,28 +212,28 @@
     });
     const result = await apiCall(projectUrl("/seo"), {
       method: "PUT",
-      body: JSON.stringify({ base_rev: currentRev, pages: edits }),
+      body: JSON.stringify({ base_rev: revStore.get(), pages: edits }),
     });
     const data = result.data;
     if (result.ok) {
-      currentRev = typeof data?.rev === "number" ? data.rev : currentRev + 1;
-      el.rev.textContent = `rev: ${currentRev}`;
+      // F1: ревизия только из ответа сервера (эвристика «+1» исключена).
+      revStore.adopt(data);
+      el.rev.textContent = `rev: ${revStore.get()}`;
       renderPages(Array.isArray(data?.pages) ? data.pages : []);
       renderLeaks(data?.donor_leaks);
-      if (typeof reloadPreview === "function") reloadPreview(currentRev);
-      setStatus(el.status, `SEO сохранено — rev ${currentRev}`, "ok");
+      if (typeof reloadPreview === "function") reloadPreview(revStore.get());
+      setStatus(el.status, `SEO сохранено — rev ${revStore.get()}`, "ok");
       return;
     }
     if (result.status === 409) {
       // Конфликт ревизий: обновить current_rev, перечитать страницы,
       // предупредить пользователя (локальные правки утрачиваются при перечитке).
-      const cur = data && typeof data.current_rev === "number" ? data.current_rev : 0;
-      if (cur > 0) currentRev = cur;
+      revStore.resolveConflict(data);
       await loadSEO();
-      setStatus(el.status, `Конфликт ревизий — данные перечитаны (rev ${currentRev})`, "warn");
+      setStatus(el.status, `Конфликт ревизий — данные перечитаны (rev ${revStore.get()})`, "warn");
       return;
     }
-    setStatus(el.status, errorText(result, "Сохранение SEO не выполнено"), "err");
+    setStatus(el.status, SFCore.errorText(result, "Сохранение SEO не выполнено"), "err");
   }
 
   // --- Настройки слотов ИИ ---------------------------------------------------------
@@ -272,7 +242,7 @@
     setStatus(el.aiStatus, "загрузка…");
     const result = await apiCall("/api/ai/settings");
     if (!result.ok) {
-      setStatus(el.aiStatus, errorText(result, "Не удалось загрузить настройки ИИ"), "err");
+      setStatus(el.aiStatus, SFCore.errorText(result, "Не удалось загрузить настройки ИИ"), "err");
       return;
     }
     renderAISettings(result.data);
@@ -412,7 +382,11 @@
     });
     clearKeys();
     if (!result.ok) {
-      setStatus(el.aiStatus, errorText(result, "Сохранение настроек ИИ не выполнено"), "err");
+      setStatus(
+        el.aiStatus,
+        SFCore.errorText(result, "Сохранение настроек ИИ не выполнено"),
+        "err",
+      );
       return;
     }
     renderAISettings(result.data);
@@ -428,7 +402,11 @@
     });
     clearKeys();
     if (!result.ok) {
-      setLine(entry.status, errorText(result, "Список моделей не получен"), "insp-status-err");
+      setLine(
+        entry.status,
+        SFCore.errorText(result, "Список моделей не получен"),
+        "insp-status-err",
+      );
       return;
     }
     const models = Array.isArray(result.data?.models) ? result.data.models : [];
@@ -458,7 +436,7 @@
     if (!result.ok) {
       setLine(
         entry.status,
-        errorText(result, "Проверка соединения не выполнена"),
+        SFCore.errorText(result, "Проверка соединения не выполнена"),
         "insp-status-err",
       );
       return;
@@ -481,6 +459,8 @@
     apiFetch = config.apiFetch;
     currentProject = typeof config.project === "string" ? config.project : "";
     reloadPreview = typeof config.reloadPreview === "function" ? config.reloadPreview : null;
+    revStore =
+      config.rev && typeof config.rev.get === "function" ? config.rev : SFCore.createRevStore();
     if (!buildUI()) return;
     // Стенды 19–23: пустой проект — нейтральный статус и ноль запросов к
     // /api/projects/...; /api/ai/... — только по явному действию пользователя.
