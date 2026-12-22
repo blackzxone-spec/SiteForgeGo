@@ -203,26 +203,35 @@ func runServer(opts *options, web embed.FS) error {
 // Шаги 18–19): хранится в каталоге данных рядом с projects/.
 const jobStateFile = "job_state.json"
 
-// donorRootForPreview возвращает каталог donor/ первого инициализированного
-// проекта с непустым donor/ (или ""): до появления эндпоинта выбора
-// проектов preview-сервер использует его как read-only корень /__sf-donor/.
-func donorRootForPreview(baseDir string) string {
-	entries, err := os.ReadDir(baseDir)
+// selectStartupProject выбирает проект, к которому десктопный режим
+// привязывает корень превью (working/) и донора (donor/): единственный
+// проект хранилища либо последний обновлённый (персистентного «открытого
+// проекта» нет; UpdatedAt — RFC3339 UTC, лексикографического сравнения
+// достаточно; при равенстве — больший id, детерминизм). Пустая строка —
+// проектов нет: превью получает пустой каталог-заглушку, UI показывает
+// мастер создания. Нечитаемый проект в выбор не попадает.
+func selectStartupProject(mgr *storage.Manager) (string, error) {
+	entries, err := os.ReadDir(mgr.BaseDir)
 	if err != nil {
-		return ""
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
 	}
+	bestID, bestUpdated := "", ""
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
-		donor := filepath.Join(baseDir, e.Name(), storage.DirDonor)
-		files, err := os.ReadDir(donor)
-		if err != nil || len(files) == 0 {
+		meta, err := mgr.ReadMeta(e.Name())
+		if err != nil {
 			continue
 		}
-		return donor
+		if meta.UpdatedAt > bestUpdated || (meta.UpdatedAt == bestUpdated && meta.ID > bestID) {
+			bestID, bestUpdated = meta.ID, meta.UpdatedAt
+		}
 	}
-	return ""
+	return bestID, nil
 }
 
 // runDesktop — десктопный режим: API-сервер на cfg.ui_addr (сессионный
@@ -314,11 +323,22 @@ func runDesktop(opts *options, web embed.FS) error {
 	// /api/* наследуют X-SF-Token и Host/Origin.
 	server.NewDeployAPI(mgr).Register(uiMux)
 
-	// Шаг 20b: preview-сервер (:8788) и передача его сессионных параметров
-	// редактору. До появления эндпоинта выбора проектов (вехи 2–3) корнем
-	// превью служит пустой каталог в каталоге данных: iframe показывает
-	// пустое превью, а мост bridge.js работает с nonce сессии.
+	// Шаг 20b/F2: preview-сервер (:8788) и передача сессионных параметров
+	// редактору. Корень превью и донор привязаны к выбранному проекту
+	// (единственный/последний обновлённый): working/ выбранного проекта —
+	// корень превью, donor/ — read-only корень /__sf-donor/. Проектов нет —
+	// пустой каталог-заглушка (UI показывает мастер создания).
+	// shortcut: корень превью фиксируется при старте; смена проекта в UI
+	// (?project=) перенацеливает панели, но не iframe — пересоздание root
+	// при смене проекта требует SetRoot превью-сервера (отдельный шаг).
+	project, err := selectStartupProject(mgr)
+	if err != nil {
+		return fmt.Errorf("desktop: выбор проекта превью: %w", err)
+	}
 	previewRoot := filepath.Join(filepath.Dir(mgr.BaseDir), "preview")
+	if project != "" {
+		previewRoot = filepath.Join(mgr.ProjectDir(project), storage.DirWorking)
+	}
 	if err := os.MkdirAll(previewRoot, 0o755); err != nil {
 		return fmt.Errorf("desktop: каталог превью: %w", err)
 	}
@@ -326,12 +346,14 @@ func runDesktop(opts *options, web embed.FS) error {
 	if err != nil {
 		return fmt.Errorf("desktop: preview-сервер: %w", err)
 	}
-	// Шаг 23a: read-only корень донора /__sf-donor/ — до появления эндпоинта
-	// выбора проектов берётся первый проект с непустым donor/ (иначе маршрут
-	// отдаёт 404 и Split-View работает только с рабочей копией).
-	if donor := donorRootForPreview(mgr.BaseDir); donor != "" {
-		if err := previewSrv.SetDonorDir(donor); err != nil {
-			return fmt.Errorf("desktop: каталог донора: %w", err)
+	// Read-only корень донора /__sf-donor/ — donor/ выбранного проекта
+	// (пустой каталог легален: маршрут тогда отдаёт 404 на файлы).
+	if project != "" {
+		donor := filepath.Join(mgr.ProjectDir(project), storage.DirDonor)
+		if info, statErr := os.Stat(donor); statErr == nil && info.IsDir() {
+			if err := previewSrv.SetDonorDir(donor); err != nil {
+				return fmt.Errorf("desktop: каталог донора: %w", err)
+			}
 		}
 	}
 	if err := previewSrv.Start(); err != nil {
@@ -344,9 +366,9 @@ func runDesktop(opts *options, web embed.FS) error {
 			fmt.Fprintf(os.Stderr, "siteforge: сбой остановки preview-сервера: %v\n", shutdownErr)
 		}
 	}()
-	// /api/preview-config: nonce + точный previewOrigin для bridge.js
-	// (префикс /api/ под X-SF-Token и Host/Origin APIServer'ом).
-	registerPreviewConfig(uiMux, previewSrv, "http://"+previewSrv.Addr())
+	// /api/preview-config: nonce + точный previewOrigin + проект превью
+	// для bridge.js (префикс /api/ под X-SF-Token и Host/Origin APIServer'ом).
+	registerPreviewConfig(uiMux, previewSrv, "http://"+previewSrv.Addr(), project)
 
 	apiSrv, err := server.NewAPIServer(cfg.UIAddr)
 	if err != nil {

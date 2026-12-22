@@ -67,14 +67,17 @@ func newUIMux(web fs.FS, beats *heartbeatTracker) (*http.ServeMux, error) {
 }
 
 // registerPreviewConfig монтирует GET /api/preview-config (Шаг 20b): выдаёт
-// редактору (web/js/bridge.js) сессионный nonce превью и точный previewOrigin
-// для проверки postMessage из iframe. Префикс /api/ защищён APIServer'ом
-// (X-SF-Token constant-time + Host/Origin), поэтому nonce не утекает на
-// неавторизованные cross-origin запросы. Вызывать до APIServer.Start.
-func registerPreviewConfig(mux *http.ServeMux, preview *server.PreviewServer, origin string) {
+// редактору (web/js/bridge.js) сессионный nonce превью, точный previewOrigin
+// для проверки postMessage из iframe и идентификатор проекта, к которому
+// десктопный режим привязал превью (F2/UX-03: панели перестают быть inert
+// без ручного ?project=; пустой project легален — проектов ещё нет).
+// Префикс /api/ защищён APIServer'ом (X-SF-Token constant-time +
+// Host/Origin), поэтому nonce не утекает на неавторизованные cross-origin
+// запросы. Вызывать до APIServer.Start.
+func registerPreviewConfig(mux *http.ServeMux, preview *server.PreviewServer, origin, project string) {
 	mux.HandleFunc("GET /api/preview-config", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, "{\"nonce\":%q,\"origin\":%q}\n", preview.SessionNonce(), origin)
+		fmt.Fprintf(w, "{\"nonce\":%q,\"origin\":%q,\"project\":%q}\n", preview.SessionNonce(), origin, project)
 	})
 }
 

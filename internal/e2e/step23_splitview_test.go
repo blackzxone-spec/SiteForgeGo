@@ -34,7 +34,6 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -127,23 +126,6 @@ func seedStep23Project(t *testing.T, m *storage.Manager, projectID string) {
 func TestStep23SplitView(t *testing.T) {
 	browserPath := requireBrowser(t)
 
-	// Сентинел на хардкод-порту 8788 (начальный src iframe в web/index.html):
-	// занятый порт — браузерный прогон пропускается (политика Шагов 19–22).
-	sentinelLn, err := net.Listen("tcp", "127.0.0.1:8788")
-	if err != nil {
-		t.Skipf("порт 8788 занят, браузерный прогон пропущен: %v", err)
-	}
-	sentinelSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>sentinel-8788</title></head><body>сентинел</body></html>`)
-	})}
-	go sentinelSrv.Serve(sentinelLn)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		sentinelSrv.Shutdown(ctx)
-	})
-
 	// --- Стенд: хранилище с фикстурой donor/ и working/ Шага 23.
 	m := storage.NewManagerAt(t.TempDir())
 	const projectID = "e2e-step23"
@@ -180,6 +162,14 @@ func TestStep23SplitView(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	server.NewJobsAPI(runner).Register(mux)
+
+	// GET /api/projects (F2/UX-01): каркас приложения запрашивает список
+	// проектов для селектора; зеркало стенда отдаёт проект стенда
+	// (журнал «0 ответов ≥ 400» не нарушается).
+	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"projects":[{"id":%q,"name":%q}]}`+"\n", projectID, "Фикстура Шага 23")
+	})
 	server.NewWizardAPI(m, runner, pool).Register(mux)
 	server.NewSplitViewAPI(m).Register(mux)
 	server.NewSEOAPI(m).Register(mux)

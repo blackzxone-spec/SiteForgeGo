@@ -15,10 +15,13 @@
     <span class="brand">SiteForge Go</span>
 
     <label class="toolbar-field">Проект
-      <select id="project-select" disabled title="Список проектов появится с эндпоинтом проектов">
-        <option>—</option>
+      <select id="project-select" title="Локальные проекты (GET /api/projects)">
+        <option value="">—</option>
       </select>
     </label>
+    <!-- F2/UX-01: мастер создания проекта (ui_specs/04): POST /api/projects →
+         запуск захвата /jobs/capture с отменой и SSE-прогрессом. -->
+    <button type="button" id="new-project-btn" title="Создать проект и запустить захват донора">+ Новый проект</button>
     <label class="toolbar-field">Страница
       <select id="page-select" disabled title="Список страниц из urlmap.json — появится с выбором проекта">
         <option>—</option>
@@ -45,14 +48,19 @@
   <!-- Рабочая область: холст превью + правая панель инспектора (360px). -->
   <main class="workspace">
     <section class="preview-pane">
+      <!-- F2/UX-04: серверный режим (--server) не выдаёт /session — API-слой
+           задач и мутаций недоступен; явный баннер вместо мёртвого кадра. -->
+      <div id="server-banner" class="server-banner" role="status" hidden>
+        Серверный режим: редактор недоступен — API задач и мутации не подключены (только просмотр).
+      </div>
       <div class="preview-frame" id="preview-frame">
         <!-- Шаг 20b: sandbox изолирует превью от редактора; allow-same-origin
              сохранён, чтобы event.origin postMessage оставался точным
              (sandbox без него дал бы opaque-origin "null" и сломал проверку
-             event.origin === previewOrigin в bridge.js). -->
+             event.origin === previewOrigin в bridge.js). F2/UX-04: src НЕ
+             захардкожен — app.js ставит его только из /api/preview-config. -->
         <iframe
           id="preview"
-          src="http://127.0.0.1:8788/"
           sandbox="allow-scripts allow-same-origin"
           title="Превью клонированного сайта"
         ></iframe>
@@ -136,6 +144,31 @@
       <pre class="log-stream" id="log-stream" role="log" aria-label="Поток событий задач"></pre>
     </div>
   </footer>
+
+  <!-- F2/UX-01: мастер «+ Новый проект» (ui_specs/04): URL-донор с
+       клиентской http/https-валидацией и SSRF-пре-чеком (localhost и
+       приватные IP); создание проекта, запуск захвата, отмена и прогресс —
+       в web/app.js. DOM строится разметкой, вывод — только textContent. -->
+  <dialog id="new-project-modal" class="np-modal" aria-labelledby="np-title">
+    <h2 id="np-title">Новый проект</h2>
+    <form id="np-form">
+      <label class="np-field">URL-донор
+        <input id="np-url" type="text" inputmode="url" autocomplete="off" placeholder="https://donor-school.ru/" required>
+      </label>
+      <label class="np-field">Имя проекта
+        <input id="np-name" type="text" autocomplete="off" placeholder="необязательно — по хосту донора">
+      </label>
+      <p id="np-error" class="np-error" role="alert" hidden></p>
+      <div id="np-progress" hidden>
+        <p id="np-progress-text" role="status">захват: запуск…</p>
+        <button type="button" id="np-cancel" class="insp-btn insp-btn-danger">Отменить захват</button>
+      </div>
+      <div class="np-actions">
+        <button type="submit" id="np-submit" class="insp-btn">Запустить клонирование</button>
+        <button type="button" id="np-close" class="insp-btn">Закрыть</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="/js/core.js"></script>
   <script src="/js/bridge.js"></script>

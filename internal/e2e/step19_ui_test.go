@@ -13,7 +13,7 @@ package e2e
 //
 // Контрольные скриншоты (desktop 1440x900 и mobile 390x844) сохраняются в
 // /tmp/siteforge-step19-shots/ — артефакты визуальной сверки, НЕ в git.
-// Порт 8788 жёстко закреплён спецификацией (iframe превью): при занятости
+// PreviewServer занимает порт 8788 (порт превью спецификации): при занятости
 // браузерный прогон пропускается.
 
 import (
@@ -61,8 +61,8 @@ func (r *statusRecorder) Flush() {
 func TestStep19UIShellLiveLog(t *testing.T) {
 	browserPath := requireBrowser(t)
 
-	// iframe превью привязан к 8788 (спецификация Шага 19): занятый порт —
-	// браузерный прогон пропускается без отказа ворот качества.
+	// PreviewServer занимает 8788 (порт превью спецификации Шага 19): занятый
+	// порт — браузерный прогон пропускается без отказа ворот качества.
 	previewAddr := "127.0.0.1:8788"
 	probe, err := net.Listen("tcp", previewAddr)
 	if err != nil {
@@ -89,6 +89,14 @@ func TestStep19UIShellLiveLog(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	server.NewJobsAPI(runner).Register(mux)
+
+	// GET /api/projects (F2/UX-01): каркас приложения запрашивает список
+	// проектов для селектора; стенд Шага 19 хранилища проектов не имеет —
+	// зеркало отдаёт пустой список (журнал «0 ответов ≥ 400» не нарушается).
+	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"projects":[]}`+"\n")
+	})
 
 	// GET /api/preview-config (Шаг 20b): web/app.js теперь всегда запрашивает
 	// этот эндпоинт (initPreviewBridge); без маршрута журнал редактора

@@ -230,3 +230,146 @@ func TestProjectsAPI_JobCaptureParallel409(t *testing.T) {
 		t.Errorf("запуск после завершения: код %d, ждали 202: %s", w.Code, w.Body.String())
 	}
 }
+
+// getProjectsJSON — GET-запрос к стенду (список проектов, отмена):
+// паритет с postProjectsJSON для ручных методов.
+func getProjectsJSON(t *testing.T, mux *http.ServeMux, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	return w
+}
+
+// TestProjectsAPI_List — F2/UX-01: GET /api/projects отдаёт список проектов
+// хранилища (селектор UI): пустое хранилище — 200 + пустой список;
+// сортировка по id; поля — из project.json.
+func TestProjectsAPI_List(t *testing.T) {
+	mux, m, _ := newProjectsTestStack(t)
+	w := getProjectsJSON(t, mux, "/api/projects")
+	if w.Code != http.StatusOK {
+		t.Fatalf("пустой список: код %d: %s", w.Code, w.Body.String())
+	}
+	var empty struct {
+		Projects []projectView `json:"projects"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &empty); err != nil || len(empty.Projects) != 0 {
+		t.Fatalf("пустой список: %v (%s)", err, w.Body.String())
+	}
+
+	if _, err := m.Init("donor-school.ru", "Школа Ромашка", "https://donor-school.ru/"); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if _, err := m.Init("abc.invalid", "АБЦ", "https://abc.invalid/"); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	w = getProjectsJSON(t, mux, "/api/projects")
+	if w.Code != http.StatusOK {
+		t.Fatalf("список: код %d: %s", w.Code, w.Body.String())
+	}
+	var got struct {
+		Projects []projectView `json:"projects"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("JSON: %v (%s)", err, w.Body.String())
+	}
+	if len(got.Projects) != 2 || got.Projects[0].ID != "abc.invalid" || got.Projects[1].ID != "donor-school.ru" {
+		t.Fatalf("список (сортировка по id): %+v", got.Projects)
+	}
+	if p := got.Projects[1]; p.Name != "Школа Ромашка" || p.Rev != 1 || p.SourceURL != "https://donor-school.ru/" || p.CreatedAt == "" {
+		t.Errorf("поля строки списка: %+v", p)
+	}
+}
+
+// TestProjectsAPI_JobCaptureCancel — отмена выполняющегося захвата (F2):
+// блокирующая функция захвата детерминированно удерживает задачу running
+// (паттерн RC-6); отмена — 200 + canceled:true, задача терминально
+// canceled; повторная отмена и отмена проекта без захвата — 404.
+func TestProjectsAPI_JobCaptureCancel(t *testing.T) {
+	m := storage.NewManagerAt(t.TempDir())
+	runner, err := jobs.NewRunner(t.TempDir() + "/job_state.json")
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	capture := func(ctx context.Context, target, outDir string) ([]string, int, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return nil, 0, errors.New("тест: захват освобождён")
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		}
+	}
+	mux := http.NewServeMux()
+	NewProjectsAPI(m, runner, capture).Register(mux)
+	if _, err := m.Init("proj1", "Тест отмены", "https://donor.invalid/"); err != nil {
+		t.Fatalf("Init proj1: %v", err)
+	}
+	if _, err := m.Init("proj2", "Без захвата", "https://donor2.invalid/"); err != nil {
+		t.Fatalf("Init proj2: %v", err)
+	}
+
+	// Неизвестный проект — 404; проект без выполняющегося захвата — 404.
+	if w := postProjectsJSON(t, mux, "/api/projects/nope/jobs/capture/cancel", ""); w.Code != http.StatusNotFound {
+		t.Errorf("неизвестный проект: код %d, ждали 404", w.Code)
+	}
+	if w := postProjectsJSON(t, mux, "/api/projects/proj2/jobs/capture/cancel", ""); w.Code != http.StatusNotFound {
+		t.Errorf("проект без захвата: код %d, ждали 404", w.Code)
+	}
+
+	// Запуск захвата: 202 + job_id; захват стартовал и заблокирован на release.
+	w := postProjectsJSON(t, mux, "/api/projects/proj1/jobs/capture", "")
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("запуск: код %d, ждали 202: %s", w.Code, w.Body.String())
+	}
+	var sub struct {
+		JobID string `json:"job_id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &sub); err != nil || sub.JobID == "" {
+		t.Fatalf("ответ запуска: %s (%v)", w.Body.String(), err)
+	}
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("захват не стартовал за 10s")
+	}
+
+	// Отмена: 200 + canceled:true с тем же job_id.
+	w = postProjectsJSON(t, mux, "/api/projects/proj1/jobs/capture/cancel", "")
+	if w.Code != http.StatusOK {
+		close(release)
+		t.Fatalf("отмена: код %d, ждали 200: %s", w.Code, w.Body.String())
+	}
+	var cancelResp struct {
+		JobID    string `json:"job_id"`
+		Canceled bool   `json:"canceled"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &cancelResp); err != nil || cancelResp.JobID != sub.JobID || !cancelResp.Canceled {
+		close(release)
+		t.Fatalf("ответ отмены: %s (%v)", w.Body.String(), err)
+	}
+
+	// Задача терминально canceled (ошибка шага из-за отмены — не сбой).
+	var j jobs.Job
+	var known bool
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		j, known = runner.Get(sub.JobID)
+		if known && j.Status == jobs.StatusCanceled {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	close(release)
+	if !known || j.Status != jobs.StatusCanceled {
+		t.Fatalf("статус после отмены: %s, известна=%v: %+v", j.Status, known, j)
+	}
+
+	// Повторная отмена: задача уже не running — 404.
+	if w := postProjectsJSON(t, mux, "/api/projects/proj1/jobs/capture/cancel", ""); w.Code != http.StatusNotFound {
+		t.Errorf("повторная отмена: код %d, ждали 404", w.Code)
+	}
+}

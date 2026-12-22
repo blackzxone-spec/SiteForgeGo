@@ -8,10 +8,9 @@ package e2e
 // пути /__sf-injector.js (файл-приманка в working/ обязан игнорироваться).
 //
 // Headless-браузер (go-rod + $SITEFORGE_BROWSER) проверяет:
-//  1. app.js переустанавливает iframe.src на ТОЧНЫЙ previewOrigin из
-//     /api/preview-config (без лишнего «/»; до этого iframe показывает
-//     страницу-сентинел, занятую на хардкод-порту 8788 — потеря сброса
-//     делает приёмку невозможной);
+//  1. app.js ставит iframe.src ТОЛЬКО из /api/preview-config (точный
+//     previewOrigin, без лишнего «/»; F2/UX-04: в HTML iframe не имеет
+//     src — хардкод :8788 убран, начальный iframe пуст);
 //  2. sandbox="allow-scripts allow-same-origin" и загрузка
 //     /__sf-injector.js из Go/embed с точным nonce и parent-origin;
 //  3. SF_VIEWPORT_READY: #preview-status виден, #bridge-state — «готов»;
@@ -29,9 +28,6 @@ package e2e
 // Контрольные скриншоты (desktop 1440x900 и mobile 390x844, превью открыто,
 // блок выбран) сохраняются в /tmp/siteforge-step20-shots/ — артефакты
 // визуальной сверки, НЕ в git.
-//
-// Порт 8788 на время прогона занимает тестовый сентинел (см. выше): при
-// занятости браузерный прогон пропускается (та же политика, что и Шаг 19).
 
 import (
 	"context"
@@ -166,26 +162,6 @@ func step20PreviewFrame(t *testing.T, page *rod.Page) *rod.Page {
 func TestStep20PreviewBridge(t *testing.T) {
 	browserPath := requireBrowser(t)
 
-	// Сентинел на хардкод-порту 8788 (src в web/index.html): iframe поначалу
-	// загружает маркерную страницу сентинела, поэтому переустановка iframe.src
-	// приложением на точный previewOrigin наблюдаема — потеря сброса оставила
-	// бы iframe на сентинеле и приёмка моста невозможной. Занятый порт —
-	// браузерный прогон пропускается (политика Шага 19).
-	sentinelLn, err := net.Listen("tcp", "127.0.0.1:8788")
-	if err != nil {
-		t.Skipf("порт 8788 занят, браузерный прогон пропущен: %v", err)
-	}
-	sentinelSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>sentinel-8788</title></head><body>сентинел</body></html>`)
-	})}
-	go sentinelSrv.Serve(sentinelLn)
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		sentinelSrv.Shutdown(ctx)
-	})
-
 	workDir := writeStep20Fixtures(t)
 
 	// --- Стенд редактора: UI из embed.FS + heartbeat + JobsAPI (SSE-поток
@@ -204,6 +180,14 @@ func TestStep20PreviewBridge(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	server.NewJobsAPI(runner).Register(mux)
+
+	// GET /api/projects (F2/UX-01): каркас приложения запрашивает список
+	// проектов для селектора; стенд Шага 20 хранилища проектов не имеет —
+	// зеркало отдаёт пустой список (журнал «0 ответов ≥ 400» не нарушается).
+	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"projects":[]}`+"\n")
+	})
 
 	// GET /api/preview-config — зеркало cmd/siteforge.registerPreviewConfig:
 	// nonce сессии превью и точный previewOrigin. Значения выставляются
@@ -418,14 +402,14 @@ func TestStep20PreviewBridge(t *testing.T) {
 		return strings.Contains(domText(`document.getElementById("api-status").textContent`), "API: ok")
 	})
 
-	// 2. iframe.src переустановлен на ТОЧНЫЙ previewOrigin (хардкод в HTML —
-	// 127.0.0.1:8788, previewOrigin — случайный порт: совпадение с
-	// previewOrigin доказывает именно переустановку приложением).
+	// 2. iframe.src поставлен из preview-config (F2/UX-04: в HTML iframe не
+	// имеет src; previewOrigin — случайный порт: совпадение с ним доказывает,
+	// что значение пришло из /api/preview-config, а не из разметки).
 	wantSrc := previewOrigin + "/"
 	waitFor(30*time.Second, "iframe.src == точный previewOrigin", func() bool {
 		return domText(`document.getElementById("preview").getAttribute("src")`) == wantSrc
 	})
-	// iframe реально загрузил фикстуру (не сентинел): заголовок документа.
+	// iframe реально загрузил фикстуру (не пустой кадр): заголовок документа.
 	waitFor(30*time.Second, "iframe загрузил фикстуру Шага 20", func() bool {
 		return frameTextEval(10*time.Second, `document.title`) == "Фикстура Шага 20"
 	})

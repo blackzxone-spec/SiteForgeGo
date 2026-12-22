@@ -16,6 +16,7 @@ import (
 
 	"siteforge"
 	"siteforge/internal/server"
+	"siteforge/internal/storage"
 )
 
 func TestParseOptionsDefaults(t *testing.T) {
@@ -345,7 +346,7 @@ func newPreviewConfigStack(t *testing.T) (base, token, nonce, origin string) {
 		t.Fatalf("newUIMux: %v", err)
 	}
 	origin = "http://" + preview.Addr()
-	registerPreviewConfig(mux, preview, origin)
+	registerPreviewConfig(mux, preview, origin, "")
 
 	api, err := server.NewAPIServer("127.0.0.1:0")
 	if err != nil {
@@ -397,8 +398,9 @@ func TestPreviewConfigEndpoint(t *testing.T) {
 		t.Fatalf("статус с токеном = %d, хочу 200: %s", resp.StatusCode, body)
 	}
 	var cfg struct {
-		Nonce  string `json:"nonce"`
-		Origin string `json:"origin"`
+		Nonce   string `json:"nonce"`
+		Origin  string `json:"origin"`
+		Project string `json:"project"`
 	}
 	if err := json.Unmarshal(body, &cfg); err != nil {
 		t.Fatalf("разбор JSON: %v (%s)", err, body)
@@ -408,6 +410,11 @@ func TestPreviewConfigEndpoint(t *testing.T) {
 	}
 	if cfg.Origin != origin {
 		t.Errorf("origin = %q, хочу %q", cfg.Origin, origin)
+	}
+	// F2/UX-03: проект в конфиге легален и пуст (стенд не привязывает
+	// превью к проекту) — поле присутствует, значение пустое.
+	if cfg.Project != "" {
+		t.Errorf("project = %q, хочу пустое (стенд без проекта)", cfg.Project)
 	}
 
 	// Точка /session не раскрывает preview-nonce (разделение каналов).
@@ -461,6 +468,119 @@ func TestPreviewConfigHostOriginGuards(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("статус с чужим Origin = %d, хочу 403", resp.StatusCode)
+	}
+}
+
+// TestPreviewConfigProjectField — F2/UX-03: preview-config отдаёт project
+// (проект, к которому десктопный режим привязал превью) наряду с nonce
+// и origin; APIServer-контур здесь не нужен — проверяется только JSON.
+func TestPreviewConfigProjectField(t *testing.T) {
+	preview, err := server.NewPreviewServer("127.0.0.1:0", t.TempDir(), "http://127.0.0.1:8787")
+	if err != nil {
+		t.Fatalf("NewPreviewServer: %v", err)
+	}
+	mux, err := newUIMux(siteforge.WebFS, &heartbeatTracker{})
+	if err != nil {
+		t.Fatalf("newUIMux: %v", err)
+	}
+	registerPreviewConfig(mux, preview, "http://127.0.0.1:9999", "donor-school.ru")
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/preview-config")
+	if err != nil {
+		t.Fatalf("GET /api/preview-config: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("статус = %d, хочу 200: %s", resp.StatusCode, body)
+	}
+	var cfg struct {
+		Nonce   string `json:"nonce"`
+		Origin  string `json:"origin"`
+		Project string `json:"project"`
+	}
+	if err := json.Unmarshal(body, &cfg); err != nil {
+		t.Fatalf("разбор JSON: %v (%s)", err, body)
+	}
+	if cfg.Nonce != preview.SessionNonce() {
+		t.Errorf("nonce = %q, хочу сессионный %q", cfg.Nonce, preview.SessionNonce())
+	}
+	if cfg.Origin != "http://127.0.0.1:9999" {
+		t.Errorf("origin = %q, хочу %q", cfg.Origin, "http://127.0.0.1:9999")
+	}
+	if cfg.Project != "donor-school.ru" {
+		t.Errorf("project = %q, хочу %q", cfg.Project, "donor-school.ru")
+	}
+}
+
+// writeMetaUpdatedAt подменяет updated_at в project.json: тесты выбора
+// проекта детерминированы без ожидания перехода секунды (сравнение
+// UpdatedAt — лексикографическое, RFC3339 UTC).
+func writeMetaUpdatedAt(t *testing.T, m *storage.Manager, id, ts string) {
+	t.Helper()
+	p := filepath.Join(m.ProjectDir(id), storage.FileProjectMeta)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("чтение %s: %v", p, err)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(data, &meta); err != nil {
+		t.Fatalf("разбор %s: %v", p, err)
+	}
+	meta["updated_at"] = ts
+	out, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatalf("сборка %s: %v", p, err)
+	}
+	if err := os.WriteFile(p, out, 0o644); err != nil {
+		t.Fatalf("запись %s: %v", p, err)
+	}
+}
+
+// TestSelectStartupProject — F2/UX-02: выбор проекта для проводки превью:
+// пустое хранилище — пустой выбор; единственный проект — он; больший
+// UpdatedAt побеждает; при равенстве UpdatedAt — тай-break по большему id.
+func TestSelectStartupProject(t *testing.T) {
+	// Каталог проектов ещё не создан — пустой выбор без ошибки.
+	empty := storage.NewManagerAt(filepath.Join(t.TempDir(), "projects"))
+	if id, err := selectStartupProject(empty); err != nil || id != "" {
+		t.Fatalf("пустое хранилище: id=%q err=%v", id, err)
+	}
+
+	// Единственный проект — он и есть выбор.
+	one := storage.NewManagerAt(t.TempDir())
+	if _, err := one.Init("only", "Единственный", "https://only.invalid/"); err != nil {
+		t.Fatalf("Init only: %v", err)
+	}
+	if id, err := selectStartupProject(one); err != nil || id != "only" {
+		t.Fatalf("единственный проект: id=%q err=%v", id, err)
+	}
+
+	// Более свежий UpdatedAt побеждает, даже если проект лексикографически младше.
+	m := storage.NewManagerAt(t.TempDir())
+	if _, err := m.Init("aaa", "А", "https://aaa.invalid/"); err != nil {
+		t.Fatalf("Init aaa: %v", err)
+	}
+	if _, err := m.Init("zzz", "З", "https://zzz.invalid/"); err != nil {
+		t.Fatalf("Init zzz: %v", err)
+	}
+	writeMetaUpdatedAt(t, m, "aaa", "2026-01-01T00:00:00Z")
+	writeMetaUpdatedAt(t, m, "zzz", "2026-02-01T00:00:00Z")
+	if id, err := selectStartupProject(m); err != nil || id != "zzz" {
+		t.Errorf("свежий UpdatedAt: id=%q err=%v, хочу zzz", id, err)
+	}
+
+	// Равные UpdatedAt — тай-break по большему id («zzz» > «aaa»);
+	// смена лидера по UpdatedAt возвращает выбор на «aaa».
+	writeMetaUpdatedAt(t, m, "zzz", "2026-01-01T00:00:00Z")
+	if id, err := selectStartupProject(m); err != nil || id != "zzz" {
+		t.Errorf("равные UpdatedAt: id=%q err=%v, хочу тай-break по id (zzz)", id, err)
+	}
+	writeMetaUpdatedAt(t, m, "aaa", "2026-03-01T00:00:00Z")
+	if id, err := selectStartupProject(m); err != nil || id != "aaa" {
+		t.Errorf("лидер по UpdatedAt сменился: id=%q err=%v, хочу aaa", id, err)
 	}
 }
 

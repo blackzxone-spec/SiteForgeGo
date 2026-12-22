@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -34,26 +35,38 @@ const jobKindCapture = "capture_donor"
 // бинарнике пакета scraper.
 type CaptureFunc func(ctx context.Context, target, outDir string) (warnings []string, writtenCount int, err error)
 
-// ProjectsAPI — эндпоинты управления проектами: создание и запуск захвата.
+// captureHandle — задача захвата вместе с проектом-владельцем: отмена
+// (/jobs/capture/cancel) ищет задачу по проекту, а не «первая попавшаяся»:
+// параллельных захватов не бывает (409), но без владельца отмена чужого
+// проекта была бы тихой ошибкой.
+type captureHandle struct {
+	handle  *jobs.Handle
+	project string
+}
+
+// ProjectsAPI — эндпоинты управления проектами: список, создание и запуск
+// захвата с отменой.
 type ProjectsAPI struct {
 	mgr     *storage.Manager
 	runner  *jobs.Runner
 	capture CaptureFunc
 	mu      sync.Mutex
-	handles map[string]*jobs.Handle
+	handles map[string]*captureHandle
 }
 
 // NewProjectsAPI создаёт API проектов для хранилища mgr, раннера задач и
 // функции захвата донора.
 func NewProjectsAPI(mgr *storage.Manager, runner *jobs.Runner, capture CaptureFunc) *ProjectsAPI {
-	return &ProjectsAPI{mgr: mgr, runner: runner, capture: capture, handles: map[string]*jobs.Handle{}}
+	return &ProjectsAPI{mgr: mgr, runner: runner, capture: capture, handles: map[string]*captureHandle{}}
 }
 
 // Register монтирует эндпоинты проектов на маршрутизатор (до APIServer.Start:
 // маршруты /api/* наследуют X-SF-Token и Host/Origin).
 func (a *ProjectsAPI) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/projects", a.handleList)
 	mux.HandleFunc("POST /api/projects", a.handleCreate)
 	mux.HandleFunc("POST /api/projects/{project}/jobs/capture", a.handleJobCapture)
+	mux.HandleFunc("POST /api/projects/{project}/jobs/capture/cancel", a.handleJobCancel)
 }
 
 // --- DTO -------------------------------------------------------------------
@@ -75,6 +88,49 @@ type projectCreateResponse struct {
 type captureRequest struct {
 	// URL — адрес донора; пусто — source_url проекта (project.json).
 	URL string `json:"url"`
+}
+
+// projectView — строка списка проектов (GET /api/projects, F2/UX-01):
+// поля project.json, достаточные для селектора UI.
+type projectView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	SourceURL string `json:"source_url"`
+	Rev       int    `json:"rev"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+// handleList отдаёт список проектов хранилища: {"projects":[...]},
+// сортировка по id (детерминизм ответа). Каталог проектов ещё не создан
+// или проектов нет — пустой список (200), а не ошибка: UI на пустом списке
+// показывает мастер создания. Нечитаемый project.json в список не входит.
+func (a *ProjectsAPI) handleList(w http.ResponseWriter, r *http.Request) {
+	entries, err := os.ReadDir(a.mgr.BaseDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeJSONStatus(w, http.StatusOK, map[string]any{"projects": []projectView{}})
+			return
+		}
+		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("не удалось прочитать каталог проектов: %v", err))
+		return
+	}
+	views := make([]projectView, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		meta, err := a.mgr.ReadMeta(e.Name())
+		if err != nil {
+			continue // битый project.json — не проект для списка
+		}
+		views = append(views, projectView{
+			ID: meta.ID, Name: meta.Name, SourceURL: meta.SourceURL,
+			Rev: meta.Rev, CreatedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt,
+		})
+	}
+	sort.Slice(views, func(i, j int) bool { return views[i].ID < views[j].ID })
+	writeJSONStatus(w, http.StatusOK, map[string]any{"projects": views})
 }
 
 // validateSourceURL — схема http/https и непустой хост: единый контракт
@@ -223,7 +279,7 @@ func (a *ProjectsAPI) handleJobCapture(w http.ResponseWriter, r *http.Request) {
 	if conflictID == "" {
 		handle, submitErr = a.runner.Submit(context.Background(), spec)
 		if submitErr == nil {
-			a.handles[handle.ID()] = handle
+			a.handles[handle.ID()] = &captureHandle{handle: handle, project: project}
 		}
 	}
 	a.mu.Unlock()
@@ -235,4 +291,32 @@ func (a *ProjectsAPI) handleJobCapture(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSONStatus(w, http.StatusAccepted, jobSubmitResponse{JobID: handle.ID()})
 	}
+}
+
+// handleJobCancel отменяет выполняющийся захват проекта через jobs.Runner
+// (контракт парит с POST /api/jobs/{id}/cancel мастера WizardAPI, область —
+// задачи захвата конкретного проекта). У проекта нет выполняющегося
+// захвата (в том числе уже завершённого) — 404.
+func (a *ProjectsAPI) handleJobCancel(w http.ResponseWriter, r *http.Request) {
+	project := r.PathValue("project")
+	if _, ok := wizardRequireProject(a.mgr, w, project); !ok {
+		return
+	}
+	a.mu.Lock()
+	var target *jobs.Handle
+	for id, ch := range a.handles {
+		if ch.project != project {
+			continue
+		}
+		if j, ok := a.runner.Get(id); ok && j.Status == jobs.StatusRunning {
+			target = ch.handle
+		}
+	}
+	a.mu.Unlock()
+	if target == nil {
+		writeJSONError(w, http.StatusNotFound, fmt.Sprintf("у проекта %q нет выполняющегося захвата для отмены", project))
+		return
+	}
+	target.Cancel()
+	writeJSON(w, jobCancelResponse{JobID: target.ID(), Canceled: true})
 }

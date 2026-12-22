@@ -11,10 +11,31 @@ const apiStatusEl = document.getElementById("api-status");
 const logStreamEl = document.getElementById("log-stream");
 const jobsListEl = document.getElementById("jobs-list");
 const progressBarEl = document.getElementById("progress-bar");
+// F2/UX-01/UX-04: селектор проектов, мастер «+ Новый проект» и баннер
+// серверного режима.
+const projectSelectEl = document.getElementById("project-select");
+const newProjectBtn = document.getElementById("new-project-btn");
+const serverBannerEl = document.getElementById("server-banner");
+const npModal = document.getElementById("new-project-modal");
+const npForm = document.getElementById("np-form");
+const npUrlEl = document.getElementById("np-url");
+const npNameEl = document.getElementById("np-name");
+const npErrorEl = document.getElementById("np-error");
+const npSubmitEl = document.getElementById("np-submit");
+const npCloseEl = document.getElementById("np-close");
+const npProgressEl = document.getElementById("np-progress");
+const npProgressTextEl = document.getElementById("np-progress-text");
+const npCancelEl = document.getElementById("np-cancel");
 
 let sessionToken = "";
 let sessionOk = false;
 let sseStopped = false;
+// F2: текущий проект панелей (URL ?project= имеет приоритет над серверным
+// previewConfig.project) и задача захвата открытого мастера (для SSE-прогресса
+// и отмены).
+let currentProject = "";
+let activeCaptureJobId = "";
+let activeCaptureProject = "";
 
 // F1/IX-05: единый источник истины ревизии проекта — панели получают store
 // через init({rev}); независимых currentRev/projectRev в панелях больше нет.
@@ -35,10 +56,12 @@ async function initSession() {
     await fetchSessionToken();
   } catch {
     // Серверный режим (Basic Auth) не выдаёт /session: каркас работает без
-    // API-слоя задач, бейдж честно сообщает о недоступности.
+    // API-слоя задач, бейдж честно сообщает о недоступности; F2/UX-04 —
+    // явный баннер «редактор недоступен» вместо мёртвого кадра превью.
     sessionToken = "";
     sessionOk = false;
     setApiStatus("API: недоступен", "err");
+    serverBannerEl.hidden = false;
     return;
   }
   try {
@@ -122,19 +145,20 @@ async function initPreviewBridge() {
   const hoverEl = document.getElementById("hover-block");
   const selectEl = document.getElementById("select-block");
   statusEl.hidden = false;
-  // Шаг 21b: ID проекта для панели правки — previewConfig.project (опциональное
-  // поле сервера) с фоллбэком на ?project= в URL страницы. Если проект пуст,
-  // панель показывает «Проект не подключён» и не делает запросов к
-  // /api/projects/... (стенд Шага 20: InspectorAPI не подключён).
-  const projectFromCfg =
-    typeof cfg.project === "string" && cfg.project !== ""
-      ? cfg.project
-      : new URLSearchParams(location.search).get("project") || "";
+  // Шаг 21b/F2: ID проекта для панелей — явный выбор URL (?project=,
+  // ставит селектор проектов) имеет приоритет над серверным
+  // previewConfig.project (единственный/последний обновлённый проект
+  // десктопного режима). Если проект пуст, панели показывают
+  // «Проект не подключён» и не делают запросов к /api/projects/...
+  // (стенд Шага 20: InspectorAPI не подключён).
+  const urlProject = new URLSearchParams(location.search).get("project") || "";
+  currentProject =
+    urlProject !== "" ? urlProject : typeof cfg.project === "string" ? cfg.project : "";
   previewOriginCache = cfg.origin;
   if (window.SFInspector) {
     window.SFInspector.init({
       apiFetch,
-      project: projectFromCfg,
+      project: currentProject,
       reloadPreview: reloadPreviewIframe,
       rev: projectRevStore,
     });
@@ -145,7 +169,7 @@ async function initPreviewBridge() {
   if (window.SFSchoolWizard) {
     window.SFSchoolWizard.init({
       apiFetch,
-      project: projectFromCfg,
+      project: currentProject,
       reloadPreview: reloadPreviewIframe,
       rev: projectRevStore,
     });
@@ -153,7 +177,7 @@ async function initPreviewBridge() {
   if (window.SFAuditPanel) {
     window.SFAuditPanel.init({
       apiFetch,
-      project: projectFromCfg,
+      project: currentProject,
       reloadPreview: reloadPreviewIframe,
       rev: projectRevStore,
     });
@@ -165,7 +189,7 @@ async function initPreviewBridge() {
   if (window.SFSplitView) {
     window.SFSplitView.init({
       apiFetch,
-      project: projectFromCfg,
+      project: currentProject,
       origin: cfg.origin,
       nonce: cfg.nonce,
     });
@@ -177,7 +201,7 @@ async function initPreviewBridge() {
   if (window.SFSeoSettings) {
     window.SFSeoSettings.init({
       apiFetch,
-      project: projectFromCfg,
+      project: currentProject,
       reloadPreview: reloadPreviewIframe,
       rev: projectRevStore,
     });
@@ -188,7 +212,7 @@ async function initPreviewBridge() {
   if (window.SFDeployPanel) {
     window.SFDeployPanel.init({
       apiFetch,
-      project: projectFromCfg,
+      project: currentProject,
     });
   }
   window.SFPreviewBridge.attachPreviewBridge({
@@ -215,6 +239,175 @@ async function initPreviewBridge() {
   // не захардкожен в HTML); перезагрузка гарантирует, что SF_VIEWPORT_READY
   // будет отправлен уже после навешивания слушателя.
   previewIframe.src = `${cfg.origin}/`;
+}
+
+// --- F2/UX-01: выбор проекта и мастер «+ Новый проект» ----------------------
+
+// populateProjectSelect заполняет селектор из GET /api/projects и отмечает
+// текущий проект; если список недоступен — селектор остаётся отключённым.
+async function populateProjectSelect() {
+  const result = await SFCore.apiCall(apiFetch, "/api/projects");
+  if (!result.ok || !result.data || !Array.isArray(result.data.projects)) return;
+  projectSelectEl.textContent = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "—";
+  projectSelectEl.appendChild(placeholder);
+  for (const p of result.data.projects) {
+    if (!p || typeof p.id !== "string" || p.id === "") continue;
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = typeof p.name === "string" && p.name !== "" ? `${p.name} (${p.id})` : p.id;
+    projectSelectEl.appendChild(opt);
+  }
+  if (currentProject !== "") projectSelectEl.value = currentProject;
+  projectSelectEl.disabled = false;
+}
+
+// Смена проекта — перезагрузка страницы с ?project=: панели, RevStore и SSE
+// пересоздаются с новой ревизией. shortcut: корень превью сервера фиксируется
+// при старте (cmd/siteforge/main.go selectStartupProject) — iframe не
+// пересоздаётся под выбранный проект до перезапуска приложения.
+projectSelectEl.addEventListener("change", () => {
+  const id = projectSelectEl.value;
+  if (id === "") return;
+  const params = new URLSearchParams(location.search);
+  params.set("project", id);
+  location.search = params.toString();
+});
+
+// validateDonorURL — клиентская http/https-валидация + SSRF-пре-чек
+// (ui_specs/04 §2.1): localhost и приватные диапазоны блокируются до отправки.
+// Серверная защита от SSRF не заменяется этой проверкой, а дополняется ею.
+function validateDonorURL(raw) {
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "некорректный URL";
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return "разрешены только http/https";
+  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost")) {
+    return "localhost запрещён (SSRF-политика)";
+  }
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    const private4 =
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168);
+    if (private4) return "приватный IP запрещён (SSRF-политика)";
+  }
+  if (host === "::1" || /^f[cd][0-9a-f]{2}:/i.test(host) || /^fe[89ab][0-9a-f]:/i.test(host)) {
+    return "приватный IPv6 запрещён (SSRF-политика)";
+  }
+  return "";
+}
+
+function showNpError(text) {
+  npErrorEl.textContent = text;
+  npErrorEl.hidden = false;
+}
+
+newProjectBtn.addEventListener("click", () => {
+  npForm.reset();
+  npErrorEl.hidden = true;
+  npProgressEl.hidden = true;
+  npSubmitEl.disabled = false;
+  npCancelEl.disabled = true;
+  npModal.showModal();
+});
+npCloseEl.addEventListener("click", () => npModal.close());
+
+// Запуск: POST /api/projects (создание) → POST .../jobs/capture (захват);
+// прогресс и отмена — через SSE-поток и POST .../jobs/capture/cancel.
+npForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const url = npUrlEl.value.trim();
+  const name = npNameEl.value.trim();
+  const validationError = validateDonorURL(url);
+  if (validationError !== "") {
+    showNpError(validationError);
+    return;
+  }
+  npErrorEl.hidden = true;
+  npSubmitEl.disabled = true;
+  const created = await SFCore.apiCall(apiFetch, "/api/projects", {
+    method: "POST",
+    body: JSON.stringify({ name: name !== "" ? name : new URL(url).hostname, source_url: url }),
+  });
+  if (
+    !created.ok ||
+    !created.data ||
+    typeof created.data.id !== "string" ||
+    created.data.id === ""
+  ) {
+    showNpError(SFCore.errorText(created, "не удалось создать проект"));
+    npSubmitEl.disabled = false;
+    return;
+  }
+  const project = created.data.id;
+  const started = await SFCore.apiCall(
+    apiFetch,
+    `/api/projects/${encodeURIComponent(project)}/jobs/capture`,
+    { method: "POST", body: "{}" },
+  );
+  if (!started.ok || !started.data || typeof started.data.job_id !== "string") {
+    showNpError(SFCore.errorText(started, "не удалось запустить захват"));
+    npSubmitEl.disabled = false;
+    return;
+  }
+  activeCaptureProject = project;
+  activeCaptureJobId = started.data.job_id;
+  npProgressEl.hidden = false;
+  npProgressTextEl.textContent = "захват: задача запущена…";
+  npCancelEl.disabled = false;
+});
+
+npCancelEl.addEventListener("click", async () => {
+  if (activeCaptureProject === "") return;
+  npCancelEl.disabled = true;
+  const result = await SFCore.apiCall(
+    apiFetch,
+    `/api/projects/${encodeURIComponent(activeCaptureProject)}/jobs/capture/cancel`,
+    { method: "POST" },
+  );
+  if (!result.ok) {
+    showNpError(SFCore.errorText(result, "не удалось отменить задачу"));
+    npCancelEl.disabled = false;
+  }
+});
+
+// handleCaptureEvent — обновление модалки по событиям своей задачи захвата
+// (терминальные события возвращают форму в исходное состояние).
+function handleCaptureEvent(ev) {
+  if (ev.type === "job.log") {
+    npProgressTextEl.textContent = `захват: ${ev.message || ""}`;
+  } else if (ev.type === "job.progress" || ev.type === "job.step_done") {
+    npProgressTextEl.textContent = `захват: прогресс ${ev.done || 0}/${ev.total || 0}`;
+  } else if (ev.type === "job.succeeded") {
+    npProgressTextEl.textContent = "захват завершён успешно";
+    npCancelEl.disabled = true;
+    // ui_specs/04 §3: новый проект становится активным в главном окне.
+    const params = new URLSearchParams(location.search);
+    params.set("project", activeCaptureProject);
+    location.search = params.toString();
+  } else if (ev.type === "job.failed") {
+    npProgressTextEl.textContent = `захват остановлен: ${ev.message || "ошибка шага"}`;
+    npCancelEl.disabled = true;
+    npSubmitEl.disabled = false;
+    showNpError("захват завершился ошибкой — подробности в живом логе");
+  } else if (ev.type === "job.canceled") {
+    npProgressTextEl.textContent = "захват отменён";
+    npCancelEl.disabled = true;
+    npSubmitEl.disabled = false;
+  }
 }
 
 // --- Heartbeat-контроль окна (Шаг 04, SPEC_v3.md §1) ------------------------
@@ -363,6 +556,12 @@ function applyEvent(ev) {
     progressBarEl.style.width = "0%";
     refreshJobRow(ev.job_id, ev.type);
   }
+  // F2/UX-01: мастер «+ Новый проект» отслеживает свою задачу захвата по
+  // этому же SSE-потоку: прогресс — в модалке, успех — переход к новому
+  // проекту, отмена/сбой — сообщение в модалке.
+  if (activeCaptureJobId !== "" && ev.job_id === activeCaptureJobId) {
+    handleCaptureEvent(ev);
+  }
   // Шаг 22b: мастер школы отслеживает завершение своей задачи обезличивания
   // по этому же SSE-потоку (после succeeded — reloadPreview + сводка аудита).
   if (window.SFSchoolWizard && typeof window.SFSchoolWizard.onJobEvent === "function") {
@@ -497,7 +696,10 @@ async function main() {
   setInterval(beat, 3000); // Шаг 04: heartbeat-контроль закрытия окна.
   await initSession();
   if (sessionOk) {
-    initPreviewBridge();
+    // F2: сначала мост (currentProject из preview-config/?project=), затем
+    // селектор проектов (отмечает текущий); живой лог — параллельно.
+    await initPreviewBridge();
+    populateProjectSelect();
     connectSSE();
   }
 }
